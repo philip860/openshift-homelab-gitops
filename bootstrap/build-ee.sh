@@ -19,7 +19,6 @@ echo "========================================"
 command -v podman >/dev/null
 command -v ansible-builder >/dev/null
 
-# Validate Automation Hub configuration
 if [[ ! -r "${ANSIBLE_CFG}" ]]; then
     echo "ERROR: Cannot read ${ANSIBLE_CFG}"
     exit 1
@@ -29,12 +28,24 @@ echo "Using Ansible configuration: ${ANSIBLE_CFG}"
 
 cd "${EE_DIR}"
 
-ansible-builder build \
-    --tag "${IMAGE_NAME}:${IMAGE_TAG}" \
-    --container-runtime podman \
-    --extra-build-cli-args \
-    "--volume=${ANSIBLE_CFG}:/run/secrets/ansible.cfg:ro,Z" \
+echo "Generating Ansible Builder context"
+
+ansible-builder create \
     --verbosity 3
+
+echo "Configuring secure build-time authentication"
+
+sed -i -E \
+    '/^RUN .*ansible-galaxy (collection|role) install/s/^RUN /RUN --mount=type=secret,id=ansible.cfg /' \
+    context/Containerfile
+
+echo "Building Execution Environment with Podman"
+
+podman build \
+    --secret "id=ansible.cfg,src=${ANSIBLE_CFG}" \
+    --file context/Containerfile \
+    --tag "${IMAGE_NAME}:${IMAGE_TAG}" \
+    context
 
 podman image inspect \
     "${IMAGE_NAME}:${IMAGE_TAG}" >/dev/null
