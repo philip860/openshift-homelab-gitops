@@ -2,14 +2,12 @@
 ---
 controller_workflows:
 
-  # ==========================================================
-  # PQC system onboarding and readiness assessment
-  # ==========================================================
-
   - name: PQC - System Onboarding
     description: >
       Automate RHEL system onboarding, Satellite registration,
-      IdM enrollment, PQC readiness discovery and evaluation.
+      IdM enrollment, PQC discovery, readiness evaluation,
+      administrator-approved remediation and post-remediation
+      validation.
 
     organization: PQC Readiness Lab
     inventory: PQC Lab Systems
@@ -18,9 +16,9 @@ controller_workflows:
 
     simplified_workflow_nodes:
 
-      # ------------------------------------------------------
+      # ======================================================
       # Step 1 - System onboarding
-      # ------------------------------------------------------
+      # ======================================================
 
       - identifier: onboard
         unified_job_template: PQC - Onboard RHEL Systems
@@ -29,9 +27,9 @@ controller_workflows:
           - assess
 
 
-      # ------------------------------------------------------
-      # Step 2 - PQC readiness discovery
-      # ------------------------------------------------------
+      # ======================================================
+      # Step 2 - Initial PQC discovery
+      # ======================================================
 
       - identifier: assess
         unified_job_template: PQC - Discover Readiness
@@ -40,9 +38,63 @@ controller_workflows:
           - evaluate
 
 
-      # ------------------------------------------------------
-      # Step 3 - PQC readiness evaluation
-      # ------------------------------------------------------
+      # ======================================================
+      # Step 3 - Evaluate PQC readiness
+      # ======================================================
 
       - identifier: evaluate
+        unified_job_template: PQC - Evaluate Readiness
+
+        success_nodes:
+          - approve_remediation
+
+
+      # ======================================================
+      # Step 4 - Administrator approval
+      # ======================================================
+
+      - identifier: approve_remediation
+
+        approval_node:
+          name: PQC - Approve System Remediation
+          description: >
+            Review the PQC evaluation artifacts and affected
+            RHEL systems before approving cryptographic policy
+            changes and system reboots.
+          timeout: 86400
+
+        success_nodes:
+          - remediate
+
+
+      # ======================================================
+      # Step 5 - Remediate approved systems
+      # ======================================================
+
+      - identifier: remediate
+        unified_job_template: PQC - Remediate Systems
+
+        extra_data:
+          pqc_remediation_approved: true
+
+        success_nodes:
+          - reassess
+
+
+      # ======================================================
+      # Step 6 - Post-remediation discovery
+      # ======================================================
+
+      - identifier: reassess
+        unified_job_template: PQC - Discover Readiness
+
+        success_nodes:
+          - reevaluate
+
+
+      # ======================================================
+      # Step 7 - Final PQC evaluation
+      # ======================================================
+
+      - identifier: reevaluate
         unified_job_template: PQC - Evaluate Readiness

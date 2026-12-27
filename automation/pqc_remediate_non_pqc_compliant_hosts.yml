@@ -1,0 +1,590 @@
+
+---
+# ============================================================
+# Validate remediation request
+# ============================================================
+
+- name: Validate PQC remediation request
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+
+  vars_files:
+    - settings.yml
+
+  tasks:
+
+    - name: Verify required evaluation artifacts
+      ansible.builtin.assert:
+        that:
+          - pqc_evaluation is defined
+          - pqc_remediation_candidates is defined
+          - pqc_manual_review_hosts is defined
+          - pqc_upgrade_review_hosts is defined
+        fail_msg: >
+          Required PQC evaluation artifacts are missing.
+          Run the evaluation playbook before remediation.
+
+    - name: Validate evaluation results
+      ansible.builtin.assert:
+        that:
+          - pqc_evaluation.assessment_complete | bool
+          - pqc_evaluation.baseline == pqc_baseline
+          - pqc_evaluation.target_algorithm == target_kex
+          - pqc_evaluation.missing_hosts | int == 0
+          - >
+            pqc_evaluation.assessed_hosts | int
+            == pqc_expected_host_count | int
+          - pqc_remediation_candidates is sequence
+          - pqc_remediation_candidates is not string
+          - pqc_remediation_candidates is not mapping
+          - >
+            pqc_evaluation.remediation_candidates | int
+            == pqc_remediation_candidates | length
+          - >
+            (pqc_remediation_candidates | unique | list | length)
+            == (pqc_remediation_candidates | length)
+        fail_msg: >
+          Evaluation results are incomplete or inconsistent.
+          Remediation cannot proceed.
+
+    - name: Verify remediation candidates belong to PQC inventory
+      ansible.builtin.assert:
+        that:
+          - >
+            pqc_remediation_candidates
+            | difference(groups['pqc'] | default([]))
+            | length == 0
+        fail_msg: >
+          One or more remediation candidates are not members
+          of the PQC inventory group.
+
+    - name: Prevent remediation of systems requiring manual review
+      ansible.builtin.assert:
+        that:
+          - >
+            pqc_remediation_candidates
+            | intersect(pqc_manual_review_hosts)
+            | length == 0
+          - >
+            pqc_remediation_candidates
+            | intersect(pqc_upgrade_review_hosts)
+            | length == 0
+
+    - name: Require explicit remediation authorization
+      ansible.builtin.assert:
+        that:
+          - pqc_remediation_approved | default(false) | bool
+        fail_msg: >
+          PQC remediation has not been authorized.
+          Explicit approval is required before modifying
+          cryptographic configuration or rebooting systems.
+      when: pqc_remediation_candidates | length > 0
+
+    - name: Display approved remediation candidates
+      ansible.builtin.debug:
+        var: pqc_remediation_candidates
+
+    - name: Create temporary remediation inventory group
+      ansible.builtin.add_host:
+        name: "{{ item }}"
+        groups: pqc_remediation_targets
+      loop: "{{ pqc_remediation_candidates }}"
+
+    - name: Report no remediation required
+      ansible.builtin.set_stats:
+        data:
+          pqc_remediation_status: NOT_REQUIRED
+          pqc_remediation_results: []
+        per_host: false
+        aggregate: false
+      when: pqc_remediation_candidates | length == 0
+
+
+# ============================================================
+# Remediate selected RHEL systems
+# ============================================================
+
+- name: Remediate non-PQC-compliant RHEL systems
+  hosts: pqc_remediation_targets
+  gather_facts: true
+  become: true
+  serial: 1
+  any_errors_fatal: true
+
+  vars_files:
+    - settings.yml
+
+  tasks:
+
+    # ========================================================
+    # Validate target system
+    # ========================================================
+
+    - name: Verify target operating system
+      ansible.builtin.assert:
+        that:
+          - inventory_hostname in pqc_remediation_candidates
+          - ansible_facts.distribution == 'RedHat'
+          - >
+            ansible_facts.distribution_major_version | int
+            in pqc_remediation_supported_major_versions
+        fail_msg: >
+          Target system is not eligible for automated
+          PQC remediation.
+
+    - name: Retrieve current cryptographic policy
+      ansible.builtin.command:
+        cmd: update-crypto-policies --show
+      register: current_crypto_policy
+      changed_when: false
+
+    - name: Retrieve FIPS status
+      ansible.builtin.command:
+        cmd: cat /proc/sys/crypto/fips_enabled
+      register: current_fips_status
+      changed_when: false
+
+    - name: Validate existing cryptographic configuration
+      ansible.builtin.assert:
+        that:
+          - current_fips_status.stdout | trim == '0'
+          - >
+            current_crypto_policy.stdout | trim
+            in ['DEFAULT', pqc_remediation_policy]
+        fail_msg: >
+          System is running in FIPS mode or has an unexpected
+          cryptographic policy. Manual review is required.
+
+    - name: Verify installed PQC policy module
+      ansible.builtin.stat:
+        path: /usr/share/crypto-policies/policies/modules/PQ.pmod
+      register: pqc_policy_module
+
+    - name: Require installed PQC policy module
+      ansible.builtin.assert:
+        that:
+          - pqc_policy_module.stat.exists
+          - pqc_policy_module.stat.isreg
+          - pqc_remediation_policy == 'DEFAULT:PQ'
+        fail_msg: >
+          The expected PQC policy module is unavailable or
+          an unvalidated remediation policy was requested.
+          Review installed crypto-policies packages.
+
+    - name: Verify SSH client algorithm capability
+      ansible.builtin.command:
+        cmd: ssh -Q kex
+      register: supported_kex
+      changed_when: false
+
+    - name: Require target hybrid key exchange algorithm
+      ansible.builtin.assert:
+        that:
+          - target_kex in supported_kex.stdout_lines
+        fail_msg: >
+          Installed OpenSSH client does not advertise
+          {{ target_kex }}. Package review is required.
+
+    - name: Validate existing SSH server configuration
+      ansible.builtin.command:
+        cmd: /usr/sbin/sshd -t
+      changed_when: false
+
+    - name: Verify SSH service is running
+      ansible.builtin.command:
+        cmd: systemctl is-active sshd
+      changed_when: false
+
+    - name: Capture SSH server configuration before remediation
+      ansible.builtin.command:
+        cmd: /usr/sbin/sshd -T
+      register: original_sshd_configuration
+      changed_when: false
+
+
+    # ========================================================
+    # Validate enterprise services before changes
+    # ========================================================
+
+    - name: Verify existing Satellite registration
+      ansible.builtin.command:
+        cmd: subscription-manager identity
+      changed_when: false
+
+    - name: Verify existing SSSD service
+      ansible.builtin.command:
+        cmd: systemctl is-active sssd
+      changed_when: false
+
+    - name: Verify existing IdM user resolution
+      ansible.builtin.command:
+        argv:
+          - id
+          - "{{ idm_user }}"
+      changed_when: false
+
+
+    # ========================================================
+    # Preserve original configuration
+    # ========================================================
+
+    - name: Create remediation backup directory
+      ansible.builtin.file:
+        path: "{{ pqc_remediation_backup_directory }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Save original cryptographic policy
+      ansible.builtin.copy:
+        content: "{{ current_crypto_policy.stdout | trim }}\n"
+        dest: "{{ pqc_remediation_backup_directory }}/original-policy"
+        owner: root
+        group: root
+        mode: "0600"
+        force: false
+
+    - name: Save original effective SSH configuration
+      ansible.builtin.copy:
+        content: "{{ original_sshd_configuration.stdout }}\n"
+        dest: "{{ pqc_remediation_backup_directory }}/original-sshd-config"
+        owner: root
+        group: root
+        mode: "0600"
+        force: false
+
+    - name: Display planned cryptographic policy change
+      ansible.builtin.debug:
+        msg:
+          - "Host: {{ inventory_hostname }}"
+          - "Current policy: {{ current_crypto_policy.stdout | trim }}"
+          - "Target policy: {{ pqc_remediation_policy }}"
+          - "Target algorithm: {{ target_kex }}"
+
+
+    # ========================================================
+    # Apply and validate PQC configuration
+    # ========================================================
+
+    - name: Configure PQC cryptographic policy
+      block:
+
+        - name: Apply PQC cryptographic policy
+          ansible.builtin.command:
+            argv:
+              - update-crypto-policies
+              - --set
+              - "{{ pqc_remediation_policy }}"
+          register: pqc_policy_change
+          when: >
+            current_crypto_policy.stdout | trim
+            != pqc_remediation_policy
+
+        - name: Verify configured cryptographic policy
+          ansible.builtin.command:
+            cmd: update-crypto-policies --show
+          register: configured_crypto_policy
+          changed_when: false
+
+        - name: Confirm requested policy is configured
+          ansible.builtin.assert:
+            that:
+              - >
+                configured_crypto_policy.stdout | trim
+                == pqc_remediation_policy
+
+        - name: Validate SSH server configuration after policy change
+          ansible.builtin.command:
+            cmd: /usr/sbin/sshd -t
+          changed_when: false
+
+        - name: Retrieve effective SSH server configuration
+          ansible.builtin.command:
+            cmd: /usr/sbin/sshd -T
+          register: configured_sshd
+          changed_when: false
+
+        - name: Extract effective SSH key exchange algorithms
+          ansible.builtin.set_fact:
+            configured_server_kex: >-
+              {{
+                configured_sshd.stdout_lines
+                | select('match', '^kexalgorithms ')
+                | list
+                | first
+                | default('')
+                | regex_replace('^kexalgorithms ', '')
+              }}
+
+        - name: Verify SSH server offers target PQC algorithm
+          ansible.builtin.assert:
+            that:
+              - target_kex in configured_server_kex.split(',')
+            fail_msg: >
+              SSH server does not offer {{ target_kex }}
+              after applying the requested policy.
+
+        - name: Require retained classical SSH fallback
+          ansible.builtin.assert:
+            that:
+              - >
+                'curve25519-sha256'
+                in configured_server_kex.split(',')
+            fail_msg: >
+              Expected classical SSH fallback is unavailable.
+              Stop before rebooting to reduce lockout risk.
+
+      rescue:
+
+        - name: Restore previous cryptographic policy
+          ansible.builtin.command:
+            argv:
+              - update-crypto-policies
+              - --set
+              - "{{ current_crypto_policy.stdout | trim }}"
+
+        - name: Validate restored SSH configuration
+          ansible.builtin.command:
+            cmd: /usr/sbin/sshd -t
+          changed_when: false
+
+        - name: Stop after unsuccessful policy configuration
+          ansible.builtin.fail:
+            msg: >
+              PQC configuration validation failed.
+              Previous cryptographic policy was restored.
+              The system was not rebooted.
+
+
+    # ========================================================
+    # Reboot and restore authenticated SSH connectivity
+    # ========================================================
+
+    - name: Reboot system to activate cryptographic changes
+      ansible.builtin.reboot:
+        msg: "Reboot initiated by AAP PQC remediation"
+        reboot_timeout: "{{ pqc_remediation_reboot_timeout | int }}"
+        post_reboot_delay: "{{ pqc_remediation_post_reboot_delay | int }}"
+        test_command: whoami
+      register: pqc_reboot_result
+
+    - name: Reset Ansible SSH connection
+      ansible.builtin.meta: reset_connection
+
+    - name: Wait for authenticated SSH connection
+      ansible.builtin.wait_for_connection:
+        timeout: "{{ pqc_remediation_connection_timeout | int }}"
+        sleep: 10
+
+    - name: Refresh system facts after reboot
+      ansible.builtin.setup:
+
+
+    # ========================================================
+    # Post-remediation validation
+    # ========================================================
+
+    - name: Verify cryptographic policy after reboot
+      ansible.builtin.command:
+        cmd: update-crypto-policies --show
+      register: final_crypto_policy
+      changed_when: false
+
+    - name: Verify FIPS status remains unchanged
+      ansible.builtin.command:
+        cmd: cat /proc/sys/crypto/fips_enabled
+      register: final_fips_status
+      changed_when: false
+
+    - name: Validate final cryptographic configuration
+      ansible.builtin.assert:
+        that:
+          - >
+            final_crypto_policy.stdout | trim
+            == pqc_remediation_policy
+          - >
+            final_fips_status.stdout | trim
+            == current_fips_status.stdout | trim
+
+    - name: Validate SSH server configuration after reboot
+      ansible.builtin.command:
+        cmd: /usr/sbin/sshd -t
+      changed_when: false
+
+    - name: Verify SSH service after reboot
+      ansible.builtin.command:
+        cmd: systemctl is-active sshd
+      changed_when: false
+
+    - name: Retrieve final SSH server configuration
+      ansible.builtin.command:
+        cmd: /usr/sbin/sshd -T
+      register: final_sshd_configuration
+      changed_when: false
+
+    - name: Extract final SSH server key exchange algorithms
+      ansible.builtin.set_fact:
+        final_server_kex: >-
+          {{
+            final_sshd_configuration.stdout_lines
+            | select('match', '^kexalgorithms ')
+            | list
+            | first
+            | default('')
+            | regex_replace('^kexalgorithms ', '')
+          }}
+
+    - name: Confirm SSH server offers target algorithm after reboot
+      ansible.builtin.assert:
+        that:
+          - target_kex in final_server_kex.split(',')
+
+
+    # ========================================================
+    # Validate Satellite and IdM after remediation
+    # ========================================================
+
+    - name: Verify Satellite subscription identity
+      ansible.builtin.command:
+        cmd: subscription-manager identity
+      changed_when: false
+
+    - name: Verify Satellite repository connectivity
+      ansible.builtin.command:
+        cmd: dnf makecache --refresh
+      changed_when: false
+
+    - name: Verify SSSD service
+      ansible.builtin.command:
+        cmd: systemctl is-active sssd
+      changed_when: false
+
+    - name: Verify IdM host principal
+      ansible.builtin.command:
+        cmd: klist -k /etc/krb5.keytab
+      register: final_idm_keytab
+      changed_when: false
+      failed_when: >
+        final_idm_keytab.rc != 0 or
+        ('host/' ~ inventory_hostname ~ '@' ~
+        (idm_domain | upper)) not in final_idm_keytab.stdout
+
+    - name: Verify IdM user resolution
+      ansible.builtin.command:
+        argv:
+          - id
+          - "{{ idm_user }}"
+      changed_when: false
+
+    - name: Verify IdM host Kerberos authentication
+      ansible.builtin.shell: |
+        set -e
+        cache="$(mktemp /tmp/pqc-krb5cc.XXXXXX)"
+        export KRB5CCNAME="FILE:${cache}"
+        trap 'kdestroy >/dev/null 2>&1 || true; rm -f "$cache"' EXIT
+
+        kinit -k -t /etc/krb5.keytab \
+          {{ ('host/' ~ inventory_hostname ~ '@' ~
+              (idm_domain | upper)) | quote }}
+
+        klist -s
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+
+    # ========================================================
+    # Build remediation report
+    # ========================================================
+
+    - name: Build host remediation report
+      ansible.builtin.set_fact:
+        pqc_host_remediation_result: >-
+          {{
+            {
+              'host': inventory_hostname,
+              'os': ansible_facts.distribution_version,
+              'previous_policy': current_crypto_policy.stdout | trim,
+              'current_policy': final_crypto_policy.stdout | trim,
+              'policy_changed': pqc_policy_change.changed | default(false),
+              'fips': final_fips_status.stdout | trim,
+              'target_algorithm': target_kex,
+              'server_offers_target': (
+                target_kex in final_server_kex.split(',')
+              ),
+              'rebooted': pqc_reboot_result.rebooted | default(false),
+              'ssh_connectivity': true,
+              'satellite_validated': true,
+              'idm_validated': true,
+              'remediation_status': 'SUCCESS',
+              'reassessment_required': true
+            }
+          }}
+
+    - name: Display host remediation report
+      ansible.builtin.debug:
+        var: pqc_host_remediation_result
+
+
+# ============================================================
+# Publish remediation workflow artifacts
+# ============================================================
+
+- name: Publish PQC remediation results
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+
+  tasks:
+
+    - name: Collect remediation reports
+      ansible.builtin.set_fact:
+        pqc_remediation_results: >-
+          {{
+            groups['pqc_remediation_targets']
+            | default([])
+            | map('extract', hostvars)
+            | selectattr('pqc_host_remediation_result', 'defined')
+            | map(attribute='pqc_host_remediation_result')
+            | list
+          }}
+
+    - name: Verify all remediation candidates completed
+      ansible.builtin.assert:
+        that:
+          - >
+            pqc_remediation_results | length
+            == pqc_remediation_candidates | length
+        fail_msg: >
+          One or more remediation candidates did not complete.
+          Review individual system job results.
+
+    - name: Publish remediation workflow artifacts
+      ansible.builtin.set_stats:
+        data: >-
+          {{
+            {
+              'pqc_remediation_status': (
+                'SUCCESS'
+                if pqc_remediation_results | length > 0
+                else 'NOT_REQUIRED'
+              ),
+              'pqc_remediation_results': pqc_remediation_results,
+              'pqc_remediated_host_count':
+                pqc_remediation_results | length,
+              'pqc_reassessment_required':
+                (pqc_remediation_results | length > 0)
+            }
+            | to_json
+            | from_json
+          }}
+        per_host: false
+        aggregate: false
+
+    - name: Display remediation results
+      ansible.builtin.debug:
+        var: pqc_remediation_results

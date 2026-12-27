@@ -23,8 +23,7 @@
           - pqc_expected_host_count is defined
         fail_msg: >
           Required PQC discovery artifacts are missing.
-          Run this playbook after PQC - Discover Readiness
-          within the AAP workflow.
+          Run this playbook after PQC - Discover Readiness.
 
     - name: Validate discovery artifact types
       ansible.builtin.assert:
@@ -71,7 +70,7 @@
           - >
             (pqc_reports | map(attribute='host') | unique | list | length)
             == (pqc_reports | length)
-        fail_msg: Duplicate hosts detected in PQC discovery reports.
+        fail_msg: Duplicate hosts detected in discovery reports.
 
 
     # ========================================================
@@ -138,66 +137,99 @@
 
 
     # ========================================================
-    # Generate evaluation summary
+    # Generate typed evaluation summary
     # ========================================================
 
     - name: Build PQC evaluation summary
       ansible.builtin.set_fact:
-        pqc_evaluation:
-          baseline: "{{ pqc_baseline }}"
-          target_algorithm: "{{ target_kex }}"
+        pqc_evaluation: >-
+          {{
+            {
+              'baseline': pqc_baseline,
+              'target_algorithm': target_kex,
 
-          expected_hosts: "{{ pqc_expected_host_count | int }}"
-          assessed_hosts: "{{ pqc_reports | length }}"
-          missing_hosts: "{{ missing_hosts | length }}"
+              'expected_hosts': pqc_expected_host_count | int,
+              'assessed_hosts': pqc_reports | length,
+              'missing_hosts': missing_hosts | length,
 
-          passed_hosts: "{{ pqc_compliant_hosts | length }}"
+              'passed_hosts': pqc_compliant_hosts | length,
 
-          review_hosts: >-
-            {{
-              pqc_reports
-              | selectattr('ssh_baseline', 'equalto', 'REVIEW')
-              | list
-              | length
-            }}
+              'review_hosts': (
+                pqc_reports
+                | selectattr('ssh_baseline', 'equalto', 'REVIEW')
+                | list
+                | length
+              ),
 
-          unknown_hosts: >-
-            {{
-              pqc_reports
-              | selectattr('ssh_baseline', 'equalto', 'UNKNOWN')
-              | list
-              | length
-            }}
+              'unknown_hosts': (
+                pqc_reports
+                | selectattr('ssh_baseline', 'equalto', 'UNKNOWN')
+                | list
+                | length
+              ),
 
-          remediation_candidates: >-
-            {{ pqc_remediation_candidates | length }}
+              'remediation_candidates':
+                pqc_remediation_candidates | length,
 
-          upgrade_review_hosts: >-
-            {{ pqc_upgrade_review_hosts | length }}
+              'upgrade_review_hosts':
+                pqc_upgrade_review_hosts | length,
 
-          manual_review_hosts: >-
-            {{ pqc_manual_review_hosts | length }}
+              'manual_review_hosts':
+                pqc_manual_review_hosts | length,
 
-          assessment_complete: true
+              'assessment_complete': true,
 
-          remediation_required: >-
-            {{
-              (pqc_remediation_candidates | length > 0)
-            }}
+              'remediation_required':
+                (pqc_remediation_candidates | length > 0),
 
-          manual_review_required: >-
-            {{
-              (pqc_manual_review_hosts | length > 0) or
-              (pqc_upgrade_review_hosts | length > 0)
-            }}
+              'manual_review_required': (
+                (pqc_manual_review_hosts | length > 0) or
+                (pqc_upgrade_review_hosts | length > 0)
+              ),
 
-          remediation_authorized: false
+              'remediation_authorized': false,
 
-          baseline_satisfied: >-
-            {{
-              (pqc_compliant_hosts | length)
-              == (pqc_expected_host_count | int)
-            }}
+              'baseline_satisfied': (
+                (pqc_compliant_hosts | length)
+                == (pqc_expected_host_count | int)
+              )
+            }
+          }}
+
+
+    # ========================================================
+    # Validate artifact data types
+    # ========================================================
+
+    - name: Validate numeric evaluation counters
+      ansible.builtin.assert:
+        that:
+          - pqc_evaluation[item] is integer
+        fail_msg: >
+          Evaluation counter {{ item }} is not an integer.
+          Actual type:
+          {{ pqc_evaluation[item] | type_debug }}
+      loop:
+        - expected_hosts
+        - assessed_hosts
+        - missing_hosts
+        - passed_hosts
+        - review_hosts
+        - unknown_hosts
+        - remediation_candidates
+        - upgrade_review_hosts
+        - manual_review_hosts
+
+    - name: Validate evaluation decision flags
+      ansible.builtin.assert:
+        that:
+          - pqc_evaluation[item] is boolean
+      loop:
+        - assessment_complete
+        - remediation_required
+        - manual_review_required
+        - remediation_authorized
+        - baseline_satisfied
 
 
     # ========================================================
@@ -206,12 +238,21 @@
 
     - name: Publish PQC evaluation artifacts
       ansible.builtin.set_stats:
-        data:
-          pqc_evaluation: "{{ pqc_evaluation }}"
-          pqc_compliant_hosts: "{{ pqc_compliant_hosts }}"
-          pqc_remediation_candidates: "{{ pqc_remediation_candidates }}"
-          pqc_manual_review_hosts: "{{ pqc_manual_review_hosts }}"
-          pqc_upgrade_review_hosts: "{{ pqc_upgrade_review_hosts }}"
+        data: >-
+          {{
+            {
+              'pqc_evaluation': pqc_evaluation,
+              'pqc_compliant_hosts': pqc_compliant_hosts,
+              'pqc_remediation_candidates':
+                pqc_remediation_candidates,
+              'pqc_manual_review_hosts':
+                pqc_manual_review_hosts,
+              'pqc_upgrade_review_hosts':
+                pqc_upgrade_review_hosts
+            }
+            | to_json
+            | from_json
+          }}
         per_host: false
         aggregate: false
 
@@ -224,15 +265,15 @@
       ansible.builtin.debug:
         var: pqc_evaluation
 
-    - name: Display systems satisfying the SSH PQC baseline
-      ansible.builtin.debug:
-        var: pqc_compliant_hosts
-
     - name: Display PQC remediation candidates
       ansible.builtin.debug:
         var: pqc_remediation_candidates
 
-    - name: Display systems requiring package or OS upgrade review
+    - name: Display systems satisfying the SSH PQC baseline
+      ansible.builtin.debug:
+        var: pqc_compliant_hosts
+
+    - name: Display systems requiring upgrade review
       ansible.builtin.debug:
         var: pqc_upgrade_review_hosts
 

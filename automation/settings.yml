@@ -39,3 +39,19 @@ target_kex: mlkem768x25519-sha256
 pqc_ssh_connect_timeout: 10
 pqc_ssh_user: "{{ ansible_user | default('cloud-user') }}"
 pqc_expected_host_count: 1
+
+# ============================================================
+# PQC remediation configuration
+# ============================================================
+
+pqc_remediation_policy: "DEFAULT:PQ"
+
+pqc_remediation_supported_major_versions:
+  - 9
+  - 10
+
+pqc_remediation_reboot_timeout: 900
+pqc_remediation_post_reboot_delay: 30
+pqc_remediation_connection_timeout: 300
+
+pqc_remediation_backup_directory: /var/lib/pqc-remediation

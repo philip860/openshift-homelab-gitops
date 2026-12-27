@@ -74,3 +74,30 @@ controller_templates:
 
     become_enabled: false
     state: present
+
+  # ==========================================================
+  # PQC system remediation
+  # ==========================================================
+
+  - name: PQC - Remediate Systems
+    description: >
+      Remediate approved RHEL systems that do not satisfy
+      the SSH PQC baseline. Apply the validated cryptographic
+      policy, reboot systems, restore SSH connectivity and
+      validate Satellite and IdM functionality.
+
+    organization: PQC Readiness Lab
+    inventory: PQC Lab Systems
+    project: PQC Readiness Lab Automation
+
+    job_type: run
+    playbook: automation/pqc_remediate_non_pqc_compliant_hosts.yml
+    execution_environment: aap-cac-ee
+
+    credentials:
+      - PQC Lab SSH
+
+    become_enabled: true
+    ask_variables_on_launch: true
+
+    state: present
