@@ -1,19 +1,27 @@
+
+---
 - name: Install IdM client
   ansible.builtin.package:
     name: ipa-client
     state: present
+
 - name: Detect previous enrollment
   ansible.builtin.stat:
     path: /etc/ipa/default.conf
   register: enrolled
-- name: Join using a pre-created host and one-time password
+
+- name: Join the IdM domain
   when: not enrolled.stat.exists
   block:
-    - name: Require a host-specific OTP
+    - name: Require injected IdM credentials
       ansible.builtin.assert:
-        that: lookup('env', 'IPA_HOST_OTP') | length > 0
+        that:
+          - lookup('env', 'IPA_USERNAME') | length > 0
+          - lookup('env', 'IPA_PASSWORD') | length > 0
+        fail_msg: IdM enrollment credentials are required
       no_log: true
-    - name: Enroll this guest
+
+    - name: Enroll host using IdM service account
       ansible.builtin.command:
         argv:
           - ipa-client-install
@@ -23,14 +31,32 @@
           - "--server={{ idm_server }}"
           - "--domain={{ idm_domain }}"
           - "--realm={{ idm_domain | upper }}"
-          - "--password={{ lookup('env', 'IPA_HOST_OTP') }}"
+          - "--principal={{ lookup('env', 'IPA_USERNAME') }}"
+          - "--password={{ lookup('env', 'IPA_PASSWORD') }}"
       no_log: true
-- name: Check SSSD, host principal and IdM identity
-  ansible.builtin.shell: |
-    set -eo pipefail
-    systemctl is-active sssd
-    klist -k | grep -F {{ ('host/' ~ inventory_hostname ~ '@' ~ (idm_domain | upper)) | quote }}
-    id {{ idm_user | quote }}
-  args:
-    executable: /bin/bash
+
+- name: Verify SSSD service
+  ansible.builtin.command:
+    cmd: systemctl is-active sssd
   changed_when: false
+
+- name: Verify IdM host principal
+  ansible.builtin.command:
+    cmd: klist -k /etc/krb5.keytab
+  register: idm_keytab
+  changed_when: false
+  failed_when: >
+    idm_keytab.rc != 0 or
+    ('host/' ~ inventory_hostname ~ '@' ~
+    (idm_domain | upper)) not in idm_keytab.stdout
+
+- name: Verify IdM user resolution
+  ansible.builtin.command:
+    argv:
+      - id
+      - "{{ idm_user }}"
+  changed_when: false
+
+- name: Report successful IdM enrollment
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }} is configured for IdM and passed local validation."
