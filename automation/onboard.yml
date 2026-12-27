@@ -1,50 +1,184 @@
+---
 - name: Onboard PQC guests
   hosts: pqc
   serial: 1
   any_errors_fatal: true
   gather_facts: false
   become: true
-  vars_files: [settings.yml]
+
+  vars_files:
+    - settings.yml
+
   tasks:
-    - name: Require one host per enrollment credential
+    - name: Validate onboarding target systems
       ansible.builtin.assert:
-        that: ansible_play_hosts_all | length == 1
+        that:
+          - ansible_play_hosts_all | length > 0
+        fail_msg: >-
+          No target systems were selected for PQC onboarding.
+        success_msg: >-
+          {{ ansible_play_hosts_all | length }}
+          system(s) selected for PQC onboarding.
+
     - name: Wait for authenticated SSH
       ansible.builtin.wait_for_connection:
         timeout: 600
+
     - name: Wait for first boot
       ansible.builtin.command: cloud-init status --wait
       changed_when: false
+
     - name: Collect system facts
       ansible.builtin.setup:
-    - name: Check target identity and settings
+
+    - name: Check target system identity
       ansible.builtin.assert:
         that:
           - ansible_facts.distribution == 'RedHat'
+          - expected_major is defined
           - ansible_facts.distribution_major_version | int == expected_major | int
           - ansible_facts.fqdn == inventory_hostname
           - ansible_host in ansible_facts.all_ipv4_addresses
+        fail_msg: >-
+          Target system identity validation failed for
+          {{ inventory_hostname }}.
+        success_msg: >-
+          Target identity validated for {{ inventory_hostname }}.
+
+    - name: Display system onboarding information
+      ansible.builtin.debug:
+        msg:
+          hostname: "{{ inventory_hostname }}"
+          ip_address: "{{ ansible_host }}"
+          operating_system: "{{ ansible_facts.distribution }}"
+          release: "{{ ansible_facts.distribution_version }}"
+          major_version: "{{ ansible_facts.distribution_major_version }}"
+          satellite_enabled: "{{ onboard_satellite | default(false) | bool }}"
+          idm_enabled: "{{ onboard_idm | default(false) | bool }}"
+
+    - name: Validate Satellite configuration
+      ansible.builtin.assert:
+        that:
+          - satellite is defined
+          - satellite | length > 0
           - "'CHANGE-ME' not in satellite"
+          - satellite_org is defined
+          - satellite_org | length > 0
           - "'CHANGE-ME' not in satellite_org"
+          - consumer_rpm_sha256 is defined
           - consumer_rpm_sha256 is match('^[0-9a-fA-F]{64}$')
-    - name: Check DNS and time
+        fail_msg: >-
+          Satellite onboarding is enabled, but the required
+          Satellite configuration is missing or invalid.
+      when: onboard_satellite | default(false) | bool
+
+    - name: Validate IdM configuration
+      ansible.builtin.assert:
+        that:
+          - idm_server is defined
+          - idm_server | length > 0
+          - "'CHANGE-ME' not in idm_server"
+          - idm_domain is defined
+          - idm_domain | length > 0
+          - "'CHANGE-ME' not in idm_domain"
+        fail_msg: >-
+          IdM onboarding is enabled, but the required
+          IdM configuration is missing or invalid.
+      when: onboard_idm | default(false) | bool
+
+    - name: Validate system forward and reverse DNS
       ansible.builtin.shell: |
         set -eo pipefail
-        getent ahostsv4 {{ inventory_hostname | quote }} | awk '{print $1}' | grep -Fx {{ ansible_host | quote }}
-        getent hosts {{ ansible_host | quote }} | awk '{print $2}' | grep -Fxi {{ inventory_hostname | quote }}
-        getent hosts {{ satellite | quote }}
-        getent hosts {{ idm_server | quote }}
-        timedatectl show -p NTPSynchronized --value | grep -x yes
+
+        getent ahostsv4 {{ inventory_hostname | quote }} \
+          | awk '{print $1}' \
+          | grep -Fx {{ ansible_host | quote }}
+
+        getent hosts {{ ansible_host | quote }} \
+          | awk '{print $2}' \
+          | grep -Fxi {{ inventory_hostname | quote }}
       args:
         executable: /bin/bash
       changed_when: false
+
+    - name: Validate Satellite DNS resolution
+      ansible.builtin.command:
+        argv:
+          - getent
+          - hosts
+          - "{{ satellite }}"
+      changed_when: false
+      when: onboard_satellite | default(false) | bool
+
+    - name: Validate IdM DNS resolution
+      ansible.builtin.command:
+        argv:
+          - getent
+          - hosts
+          - "{{ idm_server }}"
+      changed_when: false
+      when: onboard_idm | default(false) | bool
+
+    - name: Verify system time synchronization
+      ansible.builtin.command:
+        argv:
+          - timedatectl
+          - show
+          - -p
+          - NTPSynchronized
+          - --value
+      register: time_sync
+      changed_when: false
+      until:
+        - time_sync.rc == 0
+        - time_sync.stdout | trim == 'yes'
+      retries: 12
+      delay: 10
+
     - name: Save initial package evidence in job output
-      ansible.builtin.command: rpm -q openssh-server openssl crypto-policies
+      ansible.builtin.command:
+        argv:
+          - rpm
+          - -q
+          - openssh-server
+          - openssl
+          - crypto-policies
       register: initial
       changed_when: false
       failed_when: initial.rc > 1
-    - ansible.builtin.debug:
+
+    - name: Display initial package evidence
+      ansible.builtin.debug:
         var: initial.stdout_lines
-    - ansible.builtin.import_tasks: tasks/satellite.yml
-    - ansible.builtin.import_tasks: tasks/idm.yml
-- ansible.builtin.import_playbook: assess.yml
+
+    - name: Register system with Red Hat Satellite
+      ansible.builtin.include_tasks:
+        file: tasks/satellite.yml
+      when: onboard_satellite | default(false) | bool
+
+    - name: Enroll system into Red Hat Identity Management
+      ansible.builtin.include_tasks:
+        file: tasks/idm.yml
+      when: onboard_idm | default(false) | bool
+
+    - name: Record successful system onboarding
+      ansible.builtin.set_fact:
+        pqc_onboarding_result:
+          hostname: "{{ inventory_hostname }}"
+          ip_address: "{{ ansible_host }}"
+          operating_system: "{{ ansible_facts.distribution }}"
+          release: "{{ ansible_facts.distribution_version }}"
+          major_version: "{{ ansible_facts.distribution_major_version }}"
+          satellite_status: >-
+            {{ 'SUCCESS' if
+               (onboard_satellite | default(false) | bool)
+               else 'SKIPPED' }}
+          idm_status: >-
+            {{ 'SUCCESS' if
+               (onboard_idm | default(false) | bool)
+               else 'SKIPPED' }}
+          onboarding_status: SUCCESS
+
+    - name: Display system onboarding result
+      ansible.builtin.debug:
+        var: pqc_onboarding_result

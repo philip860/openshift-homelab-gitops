@@ -1,6 +1,18 @@
 
 ---
 # ============================================================
+# Optional enterprise service onboarding
+# ============================================================
+#
+# Enable or disable enterprise infrastructure integrations.
+# Users without Satellite or IdM can disable either service
+# independently.
+
+onboard_satellite: true
+onboard_idm: true
+
+
+# ============================================================
 # Red Hat Satellite configuration
 # ============================================================
 
@@ -18,8 +30,12 @@ consumer_rpm_sha256: "45833da7a9218cfa247e52ac29bae4e54e5cc007e5dac4bcda2290b227
 #
 # Map each RHEL major version to its corresponding
 # AAP-injected activation key environment variable.
+#
+# Activation key values are securely injected by AAP.
+# Do not store activation key values in this file.
 
 satellite_activation_key_env:
+  "7": SAT_ACTIVATION_KEY_RHEL7
   "8": SAT_ACTIVATION_KEY_RHEL8
   "9": SAT_ACTIVATION_KEY_RHEL9
   "10": SAT_ACTIVATION_KEY_RHEL10
@@ -39,6 +55,7 @@ satellite_release_mode: mapped
 satellite_release_version: ""
 
 satellite_releases:
+  "7": "7.9"
   "8": "8.10"
   "9": "9.9"
   "10": "10.3"
@@ -55,6 +72,10 @@ satellite_require_release_match: true
 # ============================================================
 # Red Hat Identity Management configuration
 # ============================================================
+#
+# Enrollment credentials are securely injected by AAP.
+# The idm_user variable identifies an existing domain user
+# used to validate identity resolution after enrollment.
 
 idm_domain: idm.duncan-networks.com
 idm_server: idm01.idm.duncan-networks.com
@@ -64,12 +85,28 @@ idm_user: pduncan
 # ============================================================
 # Post-Quantum Cryptography configuration
 # ============================================================
+#
+# Define the SSH hybrid post-quantum cryptography baseline.
+# This baseline evaluates SSH key exchange readiness and
+# does not represent comprehensive system-wide PQC compliance.
 
 pqc_baseline: ssh-hybrid-mlkem768-v1
+
 target_kex: mlkem768x25519-sha256
 
 pqc_ssh_connect_timeout: 10
+
 pqc_ssh_user: "{{ ansible_user | default('cloud-user') }}"
+
+# Number of systems expected in a complete PQC assessment.
+#
+# Current inventory:
+#   pqc-rhel-08
+#   pqc-rhel-09
+#   pqc-rhel-10
+#
+# This setting controls assessment completeness and does not
+# restrict the number of systems selected for onboarding.
 
 pqc_expected_host_count: 3
 
@@ -81,15 +118,26 @@ pqc_expected_host_count: 3
 pqc_remediation_policy: "DEFAULT:PQ"
 
 # RHEL versions eligible for automated remediation.
-# Actual cryptographic capabilities must also be validated.
+#
+# RHEL 7 and RHEL 8 are excluded from automated remediation
+# under this baseline and require separate review.
+#
+# Actual cryptographic capabilities must also be validated
+# before applying remediation to RHEL 9 or RHEL 10.
 
 pqc_remediation_supported_major_versions:
   - 9
   - 10
 
+# Reboot and SSH connection recovery settings.
+# All timeout and delay values are expressed in seconds.
+
 pqc_remediation_reboot_timeout: 900
 pqc_remediation_post_reboot_delay: 30
 pqc_remediation_connection_timeout: 300
+
+# Directory used to preserve original cryptographic policy
+# and SSH configuration evidence before remediation.
 
 pqc_remediation_backup_directory: /var/lib/pqc-remediation
 
@@ -97,14 +145,20 @@ pqc_remediation_backup_directory: /var/lib/pqc-remediation
 # ============================================================
 # Optional enterprise service validation
 # ============================================================
+#
+# By default, remediation validation follows the onboarding
+# integration settings.
+#
+# These variables can be explicitly overridden when systems
+# are already registered or enrolled outside this workflow.
 
 # Validate existing Red Hat Satellite registration and
 # repository connectivity before and after PQC remediation.
 
-pqc_validate_satellite: true
+pqc_validate_satellite: "{{ onboard_satellite | bool }}"
 
 # Validate existing Red Hat Identity Management enrollment,
 # SSSD functionality and Kerberos authentication before
 # and after PQC remediation.
 
-pqc_validate_idm: true
+pqc_validate_idm: "{{ onboard_idm | bool }}"
