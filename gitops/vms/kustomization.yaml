@@ -1,8 +1,22 @@
+---
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+
 namespace: pqc-readiness-lab
+
 resources:
+  - network/home-lan.yaml
   - pqc-rhel-09.yaml
   # - pqc-rhel-10.yaml
   # - pqc-rhel-08.yaml
   # - pqc-rhel-07.yaml
+
+secretGenerator:
+  - name: pqc-cloudinit-ssh
+    files:
+      - userdata=cloudinit/userdata.yaml
+
+generatorOptions:
+  disableNameSuffixHash: true
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"

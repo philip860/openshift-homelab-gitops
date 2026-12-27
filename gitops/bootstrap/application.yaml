@@ -1,9 +1,13 @@
+
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
   name: pqc-lab
   namespace: openshift-gitops
+  labels:
+    app.kubernetes.io/part-of: pqc-readiness-lab
+
 spec:
   description: Post-Quantum Cryptography Readiness Lab
 
@@ -19,16 +23,30 @@ spec:
       kind: Namespace
 
   namespaceResourceWhitelist:
+    # OpenShift Virtualization
     - group: kubevirt.io
       kind: VirtualMachine
+
+    # Containerized Data Importer
     - group: cdi.kubevirt.io
       kind: DataVolume
+
+    # Multus / OVN-Kubernetes networking
+    - group: k8s.cni.cncf.io
+      kind: NetworkAttachmentDefinition
+
+    # Persistent storage
     - group: ""
       kind: PersistentVolumeClaim
+
+    # Cloud-init and SSH configuration
     - group: ""
       kind: Secret
+
     - group: ""
       kind: ConfigMap
+
+    # Supporting services
     - group: ""
       kind: Service
 
@@ -38,6 +56,9 @@ kind: Application
 metadata:
   name: pqc-lab
   namespace: openshift-gitops
+  labels:
+    app.kubernetes.io/part-of: pqc-readiness-lab
+
 spec:
   project: pqc-lab
 

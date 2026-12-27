@@ -1,0 +1,11 @@
+
+#cloud-config
+ssh_pwauth: false
+disable_root: true
+
+users:
+  - name: cloud-user
+    lock_passwd: true
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    ssh_authorized_keys:
+      - ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQDGxYNi+2yNKoslTC8tDKRdDzG0YNojZ/T2xcjBWjGH3b9B6iiLX7LpR+4SJD3Dp71W0YGDsuJesfrNrVVgkPboEHVlfKzF0VsYCfhhLLPaTUM17KgVHgEZ974A4egcpj+I1VIHdR+PdWvpJXvd0o4U5vkz13rEeLwrloS3wGpULhPU1ks7yhCgm7ygRtNXXOVslVmYBXjuWZrsroCF/tmxcs3rRHBPLeNVxY4IdYk10SUSqw3SdNm4i6Dxh6InoQCf5Ki1y2uiLfv2R3U5SgTokzz/ETPnXhqi9DQwXrQsy5IDEXjlWKJQKAV7D65xAKR76Z6bP1PpO+JHL4K9lq6BHrZDsMNxQkV6azyZ7hXrqKNKO3kNWcgrpJFBv6mkj8jglEav11SFC42XEE5Dp26U0cTmbpft1boJ34qq45nx3doDjFxCuvaTEGslhKTeDaE8WnGfeb2d034jvHwtd+aU/vTNeZR4ogoHqDJcE1PNO8g47MZ/DUCiUxwiSE1UC0c2lquAt0KSUcSJ5SX+EdxlNF8gBw2QxOareNUnGuXFQht+d284ubK1gMtWNnLmgPmb5kFqIsxdGGK7MApMoO9+g1mwisXsitMAfeI82cFK8wjl7urfps7vNry4lQ2OrNy3MUpaN+VjvZSpf/66XelMyTAYMaXSHtyVKicMY10LxQ== aap-controller
