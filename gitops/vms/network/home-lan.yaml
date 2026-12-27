@@ -1,3 +1,4 @@
+
 ---
 apiVersion: k8s.cni.cncf.io/v1
 kind: NetworkAttachmentDefinition
@@ -11,10 +12,11 @@ metadata:
 spec:
   config: |
     {
-      "cniVersion": "0.3.1",
-      "name": "home-lan",
+      "cniVersion": "0.4.0",
+      "name": "pqc-home-lan",
       "type": "ovn-k8s-cni-overlay",
       "topology": "localnet",
       "physicalNetworkName": "home-lan",
+      "mtu": 1500,
       "netAttachDefName": "pqc-readiness-lab/home-lan"
     }
