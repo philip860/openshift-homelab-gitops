@@ -46,7 +46,7 @@ spec:
       networks:
         - name: lan
           multus:
-            networkName: CHANGE-ME-LAN
+            networkName: home-lan
       volumes:
         - name: root
           dataVolume:
