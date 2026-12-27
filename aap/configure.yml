@@ -26,6 +26,11 @@
     - configuration/workflow_job_templates.yml
 
   tasks:
+
+    # ========================================================
+    # Prepare bootstrap environment
+    # ========================================================
+
     - name: Prepare asynchronous job directory
       ansible.builtin.file:
         path: "{{ aap_configuration_async_dir }}"
@@ -36,7 +41,12 @@
       ansible.builtin.import_tasks:
         file: tasks/load_bootstrap_secrets.yml
 
-    - name: Configure AAP resources in dependency order
+
+    # ========================================================
+    # Configure foundational AAP resources
+    # ========================================================
+
+    - name: Configure foundational AAP resources
       ansible.builtin.include_role:
         name: "infra.aap_configuration.{{ item }}"
       loop:
@@ -45,6 +55,47 @@
         - controller_credentials
         - controller_execution_environments
         - controller_projects
+      loop_control:
+        label: "{{ item }}"
+
+
+    # ========================================================
+    # Synchronize AAP automation projects
+    # ========================================================
+
+    - name: Synchronize configured AAP automation projects
+      ansible.controller.project_update:
+        name: "{{ item.name }}"
+        organization: "{{ item.organization }}"
+        controller_host: "{{ aap_hostname }}"
+        controller_oauthtoken: "{{ aap_token }}"
+        validate_certs: "{{ aap_validate_certs | bool }}"
+        wait: true
+        timeout: 600
+      loop: "{{ controller_projects }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when:
+        - item.state | default('present') == 'present'
+        - item.scm_type | default('') != ''
+      no_log: true
+
+    - name: Confirm AAP project synchronization completed
+      ansible.builtin.debug:
+        msg: >
+          AAP project synchronization stage completed.
+          Proceeding with inventory, job template and
+          workflow configuration.
+
+
+    # ========================================================
+    # Configure inventories and automation resources
+    # ========================================================
+
+    - name: Configure remaining AAP resources
+      ansible.builtin.include_role:
+        name: "infra.aap_configuration.{{ item }}"
+      loop:
         - controller_inventories
         - controller_hosts
         - controller_host_groups
@@ -52,3 +103,20 @@
         - controller_workflow_job_templates
       loop_control:
         label: "{{ item }}"
+
+
+    # ========================================================
+    # Report bootstrap completion
+    # ========================================================
+
+    - name: Report successful AAP configuration
+      ansible.builtin.debug:
+        msg:
+          - "AAP Configuration as Code: COMPLETE"
+          - "Organizations and credentials configured"
+          - "Execution Environments configured"
+          - "Automation projects reconciled"
+          - "SCM project synchronization stage completed"
+          - "Inventories, hosts and groups configured"
+          - "Job templates configured"
+          - "Workflow job templates configured"
