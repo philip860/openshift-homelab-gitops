@@ -1,0 +1,252 @@
+
+---
+- name: Evaluate PQC readiness results
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+
+  vars_files:
+    - settings.yml
+
+  tasks:
+
+    # ========================================================
+    # Validate discovery artifacts
+    # ========================================================
+
+    - name: Verify discovery artifacts are available
+      ansible.builtin.assert:
+        that:
+          - pqc_reports is defined
+          - missing_hosts is defined
+          - pqc_expected_host_count is defined
+        fail_msg: >
+          Required PQC discovery artifacts are missing.
+          Run this playbook after PQC - Discover Readiness
+          within the AAP workflow.
+
+    - name: Validate discovery artifact types
+      ansible.builtin.assert:
+        that:
+          - pqc_reports is sequence
+          - pqc_reports is not string
+          - pqc_reports is not mapping
+          - missing_hosts is sequence
+          - missing_hosts is not string
+          - missing_hosts is not mapping
+          - pqc_expected_host_count | int > 0
+
+    - name: Validate discovery completeness
+      ansible.builtin.assert:
+        that:
+          - missing_hosts | length == 0
+          - pqc_reports | length == pqc_expected_host_count | int
+        fail_msg: >
+          PQC discovery is incomplete.
+          Expected {{ pqc_expected_host_count }} hosts,
+          assessed {{ pqc_reports | length }} hosts,
+          missing hosts: {{ missing_hosts }}.
+          Remediation must not proceed.
+
+    - name: Validate individual discovery reports
+      ansible.builtin.assert:
+        that:
+          - item is mapping
+          - item.host is defined
+          - item.os is defined
+          - item.policy is defined
+          - item.fips is defined
+          - item.guest_client_support is defined
+          - item.server_offers_target is defined
+          - item.negotiated is defined
+          - item.ssh_baseline is defined
+          - item.ssh_baseline in ['PASS', 'REVIEW', 'UNKNOWN']
+        fail_msg: Invalid PQC discovery report.
+      loop: "{{ pqc_reports }}"
+
+    - name: Verify discovery reports contain unique hosts
+      ansible.builtin.assert:
+        that:
+          - >
+            (pqc_reports | map(attribute='host') | unique | list | length)
+            == (pqc_reports | length)
+        fail_msg: Duplicate hosts detected in PQC discovery reports.
+
+
+    # ========================================================
+    # Initialize evaluation results
+    # ========================================================
+
+    - name: Initialize PQC evaluation lists
+      ansible.builtin.set_fact:
+        pqc_compliant_hosts: []
+        pqc_remediation_candidates: []
+        pqc_manual_review_hosts: []
+        pqc_upgrade_review_hosts: []
+
+
+    # ========================================================
+    # Classify assessed systems
+    # ========================================================
+
+    - name: Identify systems satisfying the SSH PQC baseline
+      ansible.builtin.set_fact:
+        pqc_compliant_hosts: >-
+          {{ pqc_compliant_hosts + [item.host] }}
+      loop: "{{ pqc_reports }}"
+      when:
+        - item.ssh_baseline == 'PASS'
+        - item.server_offers_target == true
+        - item.negotiated == target_kex
+
+    - name: Identify potential PQC remediation candidates
+      ansible.builtin.set_fact:
+        pqc_remediation_candidates: >-
+          {{ pqc_remediation_candidates + [item.host] }}
+      loop: "{{ pqc_reports }}"
+      when:
+        - item.ssh_baseline == 'REVIEW'
+        - item.guest_client_support == true
+        - item.fips | string == '0'
+        - item.policy == 'DEFAULT'
+        - item.server_offers_target == false
+        - item.negotiated is string
+        - item.negotiated | length > 0
+        - item.negotiated != target_kex
+        - item.negotiated | upper not in ['UNKNOWN', 'NONE', 'N/A']
+
+    - name: Identify systems requiring package or OS upgrade review
+      ansible.builtin.set_fact:
+        pqc_upgrade_review_hosts: >-
+          {{ pqc_upgrade_review_hosts + [item.host] }}
+      loop: "{{ pqc_reports }}"
+      when:
+        - item.ssh_baseline == 'REVIEW'
+        - item.guest_client_support == false
+        - item.fips | string == '0'
+
+    - name: Identify systems requiring manual investigation
+      ansible.builtin.set_fact:
+        pqc_manual_review_hosts: >-
+          {{ pqc_manual_review_hosts + [item.host] }}
+      loop: "{{ pqc_reports }}"
+      when:
+        - item.host not in pqc_compliant_hosts
+        - item.host not in pqc_remediation_candidates
+        - item.host not in pqc_upgrade_review_hosts
+
+
+    # ========================================================
+    # Generate evaluation summary
+    # ========================================================
+
+    - name: Build PQC evaluation summary
+      ansible.builtin.set_fact:
+        pqc_evaluation:
+          baseline: "{{ pqc_baseline }}"
+          target_algorithm: "{{ target_kex }}"
+
+          expected_hosts: "{{ pqc_expected_host_count | int }}"
+          assessed_hosts: "{{ pqc_reports | length }}"
+          missing_hosts: "{{ missing_hosts | length }}"
+
+          passed_hosts: "{{ pqc_compliant_hosts | length }}"
+
+          review_hosts: >-
+            {{
+              pqc_reports
+              | selectattr('ssh_baseline', 'equalto', 'REVIEW')
+              | list
+              | length
+            }}
+
+          unknown_hosts: >-
+            {{
+              pqc_reports
+              | selectattr('ssh_baseline', 'equalto', 'UNKNOWN')
+              | list
+              | length
+            }}
+
+          remediation_candidates: >-
+            {{ pqc_remediation_candidates | length }}
+
+          upgrade_review_hosts: >-
+            {{ pqc_upgrade_review_hosts | length }}
+
+          manual_review_hosts: >-
+            {{ pqc_manual_review_hosts | length }}
+
+          assessment_complete: true
+
+          remediation_required: >-
+            {{
+              (pqc_remediation_candidates | length > 0)
+            }}
+
+          manual_review_required: >-
+            {{
+              (pqc_manual_review_hosts | length > 0) or
+              (pqc_upgrade_review_hosts | length > 0)
+            }}
+
+          remediation_authorized: false
+
+          baseline_satisfied: >-
+            {{
+              (pqc_compliant_hosts | length)
+              == (pqc_expected_host_count | int)
+            }}
+
+
+    # ========================================================
+    # Publish workflow artifacts
+    # ========================================================
+
+    - name: Publish PQC evaluation artifacts
+      ansible.builtin.set_stats:
+        data:
+          pqc_evaluation: "{{ pqc_evaluation }}"
+          pqc_compliant_hosts: "{{ pqc_compliant_hosts }}"
+          pqc_remediation_candidates: "{{ pqc_remediation_candidates }}"
+          pqc_manual_review_hosts: "{{ pqc_manual_review_hosts }}"
+          pqc_upgrade_review_hosts: "{{ pqc_upgrade_review_hosts }}"
+        per_host: false
+        aggregate: false
+
+
+    # ========================================================
+    # Display evaluation results
+    # ========================================================
+
+    - name: Display PQC evaluation summary
+      ansible.builtin.debug:
+        var: pqc_evaluation
+
+    - name: Display systems satisfying the SSH PQC baseline
+      ansible.builtin.debug:
+        var: pqc_compliant_hosts
+
+    - name: Display PQC remediation candidates
+      ansible.builtin.debug:
+        var: pqc_remediation_candidates
+
+    - name: Display systems requiring package or OS upgrade review
+      ansible.builtin.debug:
+        var: pqc_upgrade_review_hosts
+
+    - name: Display systems requiring manual investigation
+      ansible.builtin.debug:
+        var: pqc_manual_review_hosts
+
+    - name: Report evaluation completion
+      ansible.builtin.debug:
+        msg:
+          - "PQC readiness evaluation: COMPLETE"
+          - "Hosts assessed: {{ pqc_reports | length }}"
+          - "Hosts satisfying baseline: {{ pqc_compliant_hosts | length }}"
+          - "Remediation candidates: {{ pqc_remediation_candidates | length }}"
+          - "Upgrade review: {{ pqc_upgrade_review_hosts | length }}"
+          - "Manual review: {{ pqc_manual_review_hosts | length }}"
+          - "No cryptographic configuration changes were performed."

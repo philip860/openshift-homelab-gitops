@@ -1,15 +1,48 @@
+
 ---
 controller_workflows:
+
+  # ==========================================================
+  # PQC system onboarding and readiness assessment
+  # ==========================================================
+
   - name: PQC - System Onboarding
-    description: Onboard RHEL systems and discover PQC readiness
+    description: >
+      Automate RHEL system onboarding, Satellite registration,
+      IdM enrollment, PQC readiness discovery and evaluation.
+
     organization: PQC Readiness Lab
     inventory: PQC Lab Systems
+
     state: present
+
     simplified_workflow_nodes:
+
+      # ------------------------------------------------------
+      # Step 1 - System onboarding
+      # ------------------------------------------------------
+
       - identifier: onboard
         unified_job_template: PQC - Onboard RHEL Systems
+
         success_nodes:
           - assess
 
+
+      # ------------------------------------------------------
+      # Step 2 - PQC readiness discovery
+      # ------------------------------------------------------
+
       - identifier: assess
         unified_job_template: PQC - Discover Readiness
+
+        success_nodes:
+          - evaluate
+
+
+      # ------------------------------------------------------
+      # Step 3 - PQC readiness evaluation
+      # ------------------------------------------------------
+
+      - identifier: evaluate
+        unified_job_template: PQC - Evaluate Readiness

@@ -1,25 +1,78 @@
+
 ---
 controller_templates:
+
+  # ==========================================================
+  # PQC system onboarding
+  # ==========================================================
+
   - name: PQC - Onboard RHEL Systems
+    description: >
+      Configure RHEL system identity, register with Red Hat
+      Satellite, validate repository access and enroll the
+      system into Red Hat Identity Management.
+
     organization: PQC Readiness Lab
     inventory: PQC Lab Systems
     project: PQC Readiness Lab Automation
+
+    job_type: run
     playbook: automation/onboard.yml
     execution_environment: aap-cac-ee
+
     credentials:
       - PQC Lab SSH
       - PQC IdM Enrollment
       - PQC Satellite RHEL 9
+
     become_enabled: true
     state: present
 
+
+  # ==========================================================
+  # PQC readiness discovery
+  # ==========================================================
+
   - name: PQC - Discover Readiness
+    description: >
+      Discover RHEL cryptographic capabilities, system-wide
+      cryptographic policies, SSH server configuration and
+      negotiated key exchange algorithms.
+
     organization: PQC Readiness Lab
     inventory: PQC Lab Systems
     project: PQC Readiness Lab Automation
+
+    job_type: run
     playbook: automation/assess.yml
     execution_environment: aap-cac-ee
+
     credentials:
       - PQC Lab SSH
+
     become_enabled: true
+    state: present
+
+
+  # ==========================================================
+  # PQC readiness evaluation
+  # ==========================================================
+
+  - name: PQC - Evaluate Readiness
+    description: >
+      Evaluate PQC discovery artifacts, validate assessment
+      completeness, identify systems satisfying the SSH
+      PQC baseline and classify remediation candidates.
+
+    organization: PQC Readiness Lab
+    inventory: PQC Lab Systems
+    project: PQC Readiness Lab Automation
+
+    job_type: run
+    playbook: automation/evaluate.yml
+    execution_environment: aap-cac-ee
+
+    credentials: []
+
+    become_enabled: false
     state: present
