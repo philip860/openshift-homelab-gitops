@@ -1,9 +1,10 @@
 ---
 controller_groups:
   - name: pqc
-    description: PQC Readiness Lab managed RHEL systems
     inventory: PQC Lab Systems
     hosts:
+      - pqc-rhel-08.idm.duncan-networks.com
       - pqc-rhel-09.idm.duncan-networks.com
+      - pqc-rhel-10.idm.duncan-networks.com
     preserve_existing_hosts: false
     state: present
