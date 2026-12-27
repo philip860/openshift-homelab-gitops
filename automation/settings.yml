@@ -1,6 +1,9 @@
 
 ---
+# ============================================================
 # Red Hat Satellite configuration
+# ============================================================
+
 satellite: satellite-01.idm.duncan-networks.com
 satellite_org: Duncan_Networks
 
@@ -8,12 +11,29 @@ consumer_rpm_url: "http://{{ satellite }}/pub/katello-ca-consumer-latest.noarch.
 consumer_rpm_destination: /var/tmp/pqc-consumer.rpm
 consumer_rpm_sha256: "45833da7a9218cfa247e52ac29bae4e54e5cc007e5dac4bcda2290b22786dc75"
 
+# Satellite release management
+#
+# preserve - Retain existing release configuration
+# auto     - Detect installed RHEL major/minor version
+# explicit - Use satellite_release_version
+
+satellite_release_mode: auto
+satellite_release_version: "9.9"
+
+
+# ============================================================
 # Red Hat Identity Management configuration
+# ============================================================
+
 idm_domain: idm.duncan-networks.com
 idm_server: idm01.idm.duncan-networks.com
 idm_user: pduncan
 
+
+# ============================================================
 # Post-Quantum Cryptography configuration
+# ============================================================
+
 pqc_baseline: ssh-hybrid-mlkem768-v1
 target_kex: mlkem768x25519-sha256
 pqc_ssh_connect_timeout: 10

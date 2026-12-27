@@ -1,5 +1,9 @@
 
 ---
+# ============================================================
+# Satellite registration
+# ============================================================
+
 - name: Detect existing Satellite subscription identity
   ansible.builtin.stat:
     path: /etc/pki/consumer/cert.pem
@@ -56,6 +60,11 @@
         path: "{{ consumer_rpm_destination }}"
         state: absent
 
+
+# ============================================================
+# Validate Satellite registration
+# ============================================================
+
 - name: Validate Satellite subscription identity
   ansible.builtin.command:
     cmd: subscription-manager identity
@@ -84,6 +93,114 @@
     LC_ALL: C
   changed_when: false
 
+
+# ============================================================
+# Satellite release management
+# ============================================================
+
+- name: Validate release management mode
+  ansible.builtin.assert:
+    that:
+      - satellite_release_mode in ['preserve', 'auto', 'explicit']
+      - >
+        satellite_release_mode != 'explicit' or
+        satellite_release_version | string | trim | length > 0
+    fail_msg: >
+      Invalid Satellite release configuration.
+      Use preserve, auto or explicit.
+
+- name: Retrieve current subscription release
+  ansible.builtin.command:
+    cmd: subscription-manager release --show
+  environment:
+    LC_ALL: C
+  register: current_release
+  changed_when: false
+
+- name: Determine requested Satellite release
+  ansible.builtin.set_fact:
+    requested_release: >-
+      {{
+        ansible_facts.distribution_version
+        if satellite_release_mode == 'auto'
+        else satellite_release_version | string
+      }}
+  when: satellite_release_mode != 'preserve'
+
+- name: Manage Satellite release configuration
+  when: satellite_release_mode != 'preserve'
+
+  block:
+    - name: Retrieve available Satellite releases
+      ansible.builtin.command:
+        cmd: subscription-manager release --list
+      environment:
+        LC_ALL: C
+      register: available_releases
+      changed_when: false
+
+    - name: Display available Satellite releases
+      ansible.builtin.debug:
+        var: available_releases.stdout_lines
+
+    - name: Validate requested release is available
+      ansible.builtin.assert:
+        that:
+          - >
+            requested_release in
+            (available_releases.stdout_lines | map('trim') | list)
+        fail_msg: >
+          Requested RHEL release {{ requested_release }}
+          is not available through Satellite.
+          Verify the Content View, lifecycle environment,
+          activation key and synchronized repositories.
+          Alternatively, configure preserve or explicit
+          release management mode.
+
+    - name: Configure requested Satellite release
+      ansible.builtin.command:
+        argv:
+          - subscription-manager
+          - release
+          - "--set={{ requested_release }}"
+      when: >
+        ('Release: ' ~ requested_release)
+        not in (current_release.stdout_lines | map('trim') | list)
+      register: release_configuration
+
+    - name: Clear cached repository metadata after release change
+      ansible.builtin.command:
+        cmd: "{{ 'yum' if ansible_facts.distribution_major_version | int == 7 else 'dnf' }} clean all"
+      when: release_configuration.changed | default(false)
+
+- name: Verify effective Satellite release configuration
+  ansible.builtin.command:
+    cmd: subscription-manager release --show
+  environment:
+    LC_ALL: C
+  register: effective_release
+  changed_when: false
+
+- name: Validate effective release matches requested release
+  ansible.builtin.assert:
+    that:
+      - >
+        ('Release: ' ~ requested_release)
+        in (effective_release.stdout_lines | map('trim') | list)
+    fail_msg: Satellite release configuration does not match requested release
+  when: satellite_release_mode != 'preserve'
+
+- name: Display effective Satellite release
+  ansible.builtin.debug:
+    msg:
+      - "Release management mode: {{ satellite_release_mode }}"
+      - "{{ effective_release.stdout }}"
+
+
+# ============================================================
+# Validate Satellite repository access
+# ============================================================
+
 - name: Retrieve enabled Satellite repositories
   ansible.builtin.command:
     cmd: subscription-manager repos --list-enabled
@@ -102,15 +219,20 @@
 
 - name: Refresh repository metadata on RHEL 8 and later
   ansible.builtin.command:
-    cmd: dnf -q makecache --refresh
+    cmd: dnf makecache --refresh
   when: ansible_facts.distribution_major_version | int >= 8
   changed_when: false
 
 - name: Refresh repository metadata on RHEL 7
   ansible.builtin.command:
-    cmd: yum -q makecache
+    cmd: yum makecache
   when: ansible_facts.distribution_major_version | int == 7
   changed_when: false
+
+
+# ============================================================
+# Report successful Satellite registration
+# ============================================================
 
 - name: Report successful Satellite registration
   ansible.builtin.debug:
@@ -118,5 +240,7 @@
       - "Host: {{ inventory_hostname }}"
       - "Satellite: {{ satellite }}"
       - "Organization: {{ satellite_org }}"
+      - "Release mode: {{ satellite_release_mode }}"
+      - "{{ effective_release.stdout }}"
       - "Registration: SUCCESS"
       - "Repository access: VALID"
