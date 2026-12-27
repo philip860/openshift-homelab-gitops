@@ -1,1 +1,8 @@
-controller_execution_environments: "{{ [{'name': 'PQC CaC EE', 'image': lookup('env', 'AAP_CAC_IMAGE'), 'organization': 'PQC Readiness Lab'}] if lookup('env', 'AAP_CAC_IMAGE') | length > 0 else [] }}"
+---
+controller_execution_environments:
+  - name: aap-cac-ee
+    description: AAP Configuration as Code Execution Environment
+    image: "{{ lookup('env', 'AAP_CAC_IMAGE') }}"
+    organization: PQC Readiness Lab
+    pull: missing
+    state: present

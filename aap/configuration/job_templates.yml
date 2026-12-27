@@ -1,15 +1,25 @@
+---
 controller_templates:
-- name: PQC - Onboard RHEL Systems
-  organization: PQC Readiness Lab
-  inventory: PQC Lab Systems
-  project: PQC Readiness Lab Automation
-  playbook: automation/onboard.yml
-  credentials: [PQC Lab SSH, PQC IdM Enrollment, PQC Satellite RHEL 9]
-  become_enabled: true
-- name: PQC - Discover Readiness
-  organization: PQC Readiness Lab
-  inventory: PQC Lab Systems
-  project: PQC Readiness Lab Automation
-  playbook: automation/assess.yml
-  credentials: [PQC Lab SSH]
-  become_enabled: true
+  - name: PQC - Onboard RHEL Systems
+    organization: PQC Readiness Lab
+    inventory: PQC Lab Systems
+    project: PQC Readiness Lab Automation
+    playbook: automation/onboard.yml
+    execution_environment: aap-cac-ee
+    credentials:
+      - PQC Lab SSH
+      - PQC IdM Enrollment
+      - PQC Satellite RHEL 9
+    become_enabled: true
+    state: present
+
+  - name: PQC - Discover Readiness
+    organization: PQC Readiness Lab
+    inventory: PQC Lab Systems
+    project: PQC Readiness Lab Automation
+    playbook: automation/assess.yml
+    execution_environment: aap-cac-ee
+    credentials:
+      - PQC Lab SSH
+    become_enabled: true
+    state: present
