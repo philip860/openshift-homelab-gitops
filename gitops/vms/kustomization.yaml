@@ -9,7 +9,7 @@ resources:
   # - pqc-rhel-07.yaml
   - pqc-rhel-08.yaml
   - pqc-rhel-09.yaml
-  # - pqc-rhel-10.yaml
+  - pqc-rhel-10.yaml
 
 secretGenerator:
   - name: pqc-cloudinit-ssh
