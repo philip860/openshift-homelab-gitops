@@ -4,7 +4,7 @@ Run from the repository root. Existing `automation/` and `gitops/` are unchanged
 1. Keep the validated `aap-admin-api-creds` Secret in namespace `aap`. Its token must have write scope.
 2. Run `bash bootstrap/stage-secrets.sh ~/.ssh/aap-controller` using an authorized OpenShift login. Supply the existing SSH key (matching cloud-init), IdM enrollment account and RHEL 9 activation key. Existing Secrets are preserved.
 3. Apply `oc apply -f bootstrap/rbac/` as a cluster administrator.
-4. Authenticate to registry.redhat.io and the Automation Hub collection source as needed. Build with `cd execution-environments/aap-cac && ansible-builder build -t ee-aap-cac:latest --container-runtime podman`, then return to repository root. The base image and collection versions are proposed; verify compatibility and access before building. Configure Automation Hub authentication outside Git.
+4. Authenticate to registry.redhat.io and the Automation Hub collection source as needed. Build with `cd execution-environments/aap-cac && ansible-builder build -t aap-cac-ee:latest --container-runtime podman`, then return to repository root. The base image and collection versions are proposed; verify compatibility and access before building. Configure Automation Hub authentication outside Git.
 5. Run `bash bootstrap/bootstrap-aap.sh`. The script creates a short-lived service account token and a temporary kubeconfig, then runs the EE. The current oc user must be allowed to request that token. Set `AAP_CA_FILE` to a trusted ingress CA PEM if the EE does not trust the AAP route. The Kubernetes API CA is copied from the active kubeconfig (embedded CA required).
 6. Verify objects in AAP and launch onboarding manually for the initial RHEL 9 test.
 

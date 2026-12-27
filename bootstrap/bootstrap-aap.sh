@@ -39,4 +39,4 @@ podman run --rm --user 0 --security-opt label=disable \
   -v "$PWD:/runner/project:ro" -v "$tmp:/bootstrap-auth:ro" \
   -e K8S_AUTH_KUBECONFIG=/bootstrap-auth/config -e AAP_CAC_IMAGE \
   "${args[@]}" --entrypoint ansible-playbook \
-  "${CAC_LOCAL_IMAGE:-ee-aap-cac:latest}" /runner/project/aap/configure.yml
+  "${CAC_LOCAL_IMAGE:-aap-cac-ee:latest}" /runner/project/aap/configure.yml
