@@ -10,6 +10,10 @@ dependencies:
   python: requirements.txt
   system: bindep.txt
 
+options:
+  package_manager_path: /usr/bin/microdnf
+  user: "1000"
+
 additional_build_steps:
   prepend_galaxy:
     - ENV ANSIBLE_CONFIG=/run/secrets/ansible.cfg
