@@ -1,8 +1,15 @@
+---
 version: 3
+
 images:
   base_image:
     name: registry.redhat.io/ansible-automation-platform-26/ee-minimal-rhel9:latest
+
 dependencies:
   galaxy: requirements.yml
   python: requirements.txt
   system: bindep.txt
+
+additional_build_steps:
+  prepend_galaxy:
+    - ENV ANSIBLE_CONFIG=/run/secrets/ansible.cfg
