@@ -11,14 +11,45 @@ consumer_rpm_url: "http://{{ satellite }}/pub/katello-ca-consumer-latest.noarch.
 consumer_rpm_destination: /var/tmp/pqc-consumer.rpm
 consumer_rpm_sha256: "45833da7a9218cfa247e52ac29bae4e54e5cc007e5dac4bcda2290b22786dc75"
 
+
+# ============================================================
+# Satellite activation key configuration
+# ============================================================
+#
+# Map each RHEL major version to its corresponding
+# AAP-injected activation key environment variable.
+
+satellite_activation_key_env:
+  "8": SAT_ACTIVATION_KEY_RHEL8
+  "9": SAT_ACTIVATION_KEY_RHEL9
+  "10": SAT_ACTIVATION_KEY_RHEL10
+
+
+# ============================================================
 # Satellite release management
+# ============================================================
 #
 # preserve - Retain existing release configuration
 # auto     - Detect installed RHEL major/minor version
 # explicit - Use satellite_release_version
+# mapped   - Select release based on RHEL major version
 
-satellite_release_mode: auto
-satellite_release_version: "9.9"
+satellite_release_mode: mapped
+
+satellite_release_version: ""
+
+satellite_releases:
+  "8": "8.10"
+  "9": "9.9"
+  "10": "10.3"
+
+# Prevent release configuration when the installed RHEL
+# version does not match the requested Satellite release.
+#
+# Setting a subscription release does not upgrade or
+# downgrade the installed operating system.
+
+satellite_require_release_match: true
 
 
 # ============================================================
@@ -36,15 +67,21 @@ idm_user: pduncan
 
 pqc_baseline: ssh-hybrid-mlkem768-v1
 target_kex: mlkem768x25519-sha256
+
 pqc_ssh_connect_timeout: 10
 pqc_ssh_user: "{{ ansible_user | default('cloud-user') }}"
-pqc_expected_host_count: 1
+
+pqc_expected_host_count: 3
+
 
 # ============================================================
 # PQC remediation configuration
 # ============================================================
 
 pqc_remediation_policy: "DEFAULT:PQ"
+
+# RHEL versions eligible for automated remediation.
+# Actual cryptographic capabilities must also be validated.
 
 pqc_remediation_supported_major_versions:
   - 9
@@ -56,15 +93,18 @@ pqc_remediation_connection_timeout: 300
 
 pqc_remediation_backup_directory: /var/lib/pqc-remediation
 
+
 # ============================================================
 # Optional enterprise service validation
 # ============================================================
 
 # Validate existing Red Hat Satellite registration and
 # repository connectivity before and after PQC remediation.
-pqc_validate_satellite: false
+
+pqc_validate_satellite: true
 
 # Validate existing Red Hat Identity Management enrollment,
 # SSSD functionality and Kerberos authentication before
 # and after PQC remediation.
-pqc_validate_idm: false
+
+pqc_validate_idm: true

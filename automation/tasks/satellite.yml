@@ -1,7 +1,117 @@
 
 ---
 # ============================================================
-# Satellite registration
+# Detect target RHEL operating system
+# ============================================================
+
+- name: Verify target operating system
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == 'RedHat'
+      - ansible_facts.distribution_major_version is defined
+      - ansible_facts.distribution_version is defined
+    fail_msg: >
+      Satellite onboarding requires a supported
+      Red Hat Enterprise Linux system.
+
+- name: Determine installed RHEL version
+  ansible.builtin.set_fact:
+    satellite_rhel_major: >-
+      {{ ansible_facts.distribution_major_version | string }}
+    satellite_installed_release: >-
+      {{ ansible_facts.distribution_version | string }}
+
+- name: Display detected RHEL operating system
+  ansible.builtin.debug:
+    msg:
+      - "Host: {{ inventory_hostname }}"
+      - "RHEL major version: {{ satellite_rhel_major }}"
+      - "Installed release: {{ satellite_installed_release }}"
+
+
+# ============================================================
+# Determine Satellite release before registration
+# ============================================================
+
+- name: Validate release management mode
+  ansible.builtin.assert:
+    that:
+      - satellite_release_mode in ['preserve', 'auto', 'explicit', 'mapped']
+      - >
+        satellite_release_mode != 'explicit' or
+        satellite_release_version | string | trim | length > 0
+    fail_msg: >
+      Invalid Satellite release configuration.
+      Use preserve, auto, explicit or mapped.
+
+- name: Validate mapped Satellite release configuration
+  ansible.builtin.assert:
+    that:
+      - satellite_releases is defined
+      - satellite_releases is mapping
+      - satellite_rhel_major in satellite_releases
+    fail_msg: >
+      No Satellite release mapping is configured
+      for RHEL {{ satellite_rhel_major }}.
+  when: satellite_release_mode == 'mapped'
+
+- name: Determine requested Satellite release automatically
+  ansible.builtin.set_fact:
+    requested_release: "{{ satellite_installed_release }}"
+  when: satellite_release_mode == 'auto'
+
+- name: Determine explicitly configured Satellite release
+  ansible.builtin.set_fact:
+    requested_release: "{{ satellite_release_version | string | trim }}"
+  when: satellite_release_mode == 'explicit'
+
+- name: Determine mapped Satellite release
+  ansible.builtin.set_fact:
+    requested_release: >-
+      {{ satellite_releases[satellite_rhel_major] | string }}
+  when: satellite_release_mode == 'mapped'
+
+- name: Validate requested Satellite release
+  ansible.builtin.assert:
+    that:
+      - requested_release is match('^[0-9]+(\.[0-9]+)?$')
+      - requested_release.split('.')[0] == satellite_rhel_major
+    fail_msg: >
+      Requested Satellite release {{ requested_release }}
+      is invalid or does not match the installed RHEL
+      major version {{ satellite_rhel_major }}.
+  when: satellite_release_mode != 'preserve'
+
+- name: Verify installed release matches requested release
+  ansible.builtin.assert:
+    that:
+      - satellite_installed_release == requested_release
+    fail_msg: >
+      Installed RHEL release {{ satellite_installed_release }}
+      does not match the requested Satellite release
+      {{ requested_release }}.
+
+      Verify the deployed operating system image and
+      Satellite content configuration before continuing.
+
+      Setting a subscription release does not upgrade
+      or downgrade the installed operating system.
+  when:
+    - satellite_release_mode != 'preserve'
+    - satellite_require_release_match | default(true) | bool
+
+- name: Display requested Satellite release
+  ansible.builtin.debug:
+    msg:
+      - "Host: {{ inventory_hostname }}"
+      - "Installed release: {{ satellite_installed_release }}"
+      - "Release management mode: {{ satellite_release_mode }}"
+      - "Requested release: {{ requested_release }}"
+  when: satellite_release_mode != 'preserve'
+
+
+# ============================================================
+# Detect existing Satellite registration
 # ============================================================
 
 - name: Detect existing Satellite subscription identity
@@ -9,22 +119,66 @@
     path: /etc/pki/consumer/cert.pem
   register: consumer
 
+
+# ============================================================
+# Register system with Red Hat Satellite
+# ============================================================
+
 - name: Register system with Red Hat Satellite
   when: not consumer.stat.exists
 
   block:
-    - name: Require injected Satellite activation key
+
+    # --------------------------------------------------------
+    # Select version-specific activation key
+    # --------------------------------------------------------
+
+    - name: Validate Satellite activation key mapping
       ansible.builtin.assert:
         that:
-          - lookup('ansible.builtin.env', 'SAT_ACTIVATION_KEY') | length > 0
-        fail_msg: Satellite activation key was not injected
+          - satellite_activation_key_env is defined
+          - satellite_activation_key_env is mapping
+          - satellite_rhel_major in satellite_activation_key_env
+        fail_msg: >
+          No Satellite activation key mapping exists
+          for RHEL {{ satellite_rhel_major }}.
+
+    - name: Determine activation key environment variable
+      ansible.builtin.set_fact:
+        satellite_activation_key_variable: >-
+          {{ satellite_activation_key_env[satellite_rhel_major] }}
+
+    - name: Display selected activation key variable
+      ansible.builtin.debug:
+        msg:
+          - "RHEL version: {{ satellite_rhel_major }}"
+          - "Activation key variable: {{ satellite_activation_key_variable }}"
+
+    - name: Require injected version-specific Satellite activation key
+      ansible.builtin.assert:
+        that:
+          - >
+            lookup(
+              'ansible.builtin.env',
+              satellite_activation_key_variable
+            ) | trim | length > 0
+        fail_msg: >
+          Required Satellite activation key was not injected.
+          Verify the AAP Satellite registration credential.
       no_log: true
+
+
+    # --------------------------------------------------------
+    # Download and install Satellite consumer RPM
+    # --------------------------------------------------------
 
     - name: Validate configured consumer RPM checksum
       ansible.builtin.assert:
         that:
           - consumer_rpm_sha256 is match('^[0-9a-fA-F]{64}$')
-        fail_msg: A trusted Satellite consumer RPM checksum is required
+        fail_msg: >
+          A trusted Satellite consumer RPM checksum
+          is required.
 
     - name: Download and verify Satellite consumer RPM
       ansible.builtin.get_url:
@@ -45,16 +199,28 @@
           - --replacepkgs
           - "{{ consumer_rpm_destination }}"
 
+
+    # --------------------------------------------------------
+    # Register using version-specific activation key
+    # --------------------------------------------------------
+
     - name: Register system using Satellite activation key
       ansible.builtin.command:
         argv:
           - subscription-manager
           - register
           - "--org={{ satellite_org }}"
-          - "--activationkey={{ lookup('ansible.builtin.env', 'SAT_ACTIVATION_KEY') }}"
+          - >-
+            --activationkey={{
+              lookup(
+                'ansible.builtin.env',
+                satellite_activation_key_variable
+              ) | trim
+            }}
       no_log: true
 
   always:
+
     - name: Remove downloaded consumer RPM
       ansible.builtin.file:
         path: "{{ consumer_rpm_destination }}"
@@ -76,8 +242,12 @@
 - name: Verify Satellite organization
   ansible.builtin.assert:
     that:
-      - "('org ID: ' ~ satellite_org) in subscription_identity.stdout_lines"
-    fail_msg: System is not registered to the expected Satellite organization
+      - >
+        ('org ID: ' ~ satellite_org)
+        in (subscription_identity.stdout_lines | map('trim') | list)
+    fail_msg: >
+      System is not registered to the expected
+      Satellite organization.
 
 - name: Verify configured Satellite endpoint
   ansible.builtin.shell: |
@@ -98,17 +268,6 @@
 # Satellite release management
 # ============================================================
 
-- name: Validate release management mode
-  ansible.builtin.assert:
-    that:
-      - satellite_release_mode in ['preserve', 'auto', 'explicit']
-      - >
-        satellite_release_mode != 'explicit' or
-        satellite_release_version | string | trim | length > 0
-    fail_msg: >
-      Invalid Satellite release configuration.
-      Use preserve, auto or explicit.
-
 - name: Retrieve current subscription release
   ansible.builtin.command:
     cmd: subscription-manager release --show
@@ -117,20 +276,15 @@
   register: current_release
   changed_when: false
 
-- name: Determine requested Satellite release
-  ansible.builtin.set_fact:
-    requested_release: >-
-      {{
-        ansible_facts.distribution_version
-        if satellite_release_mode == 'auto'
-        else satellite_release_version | string
-      }}
-  when: satellite_release_mode != 'preserve'
+- name: Display current Satellite release
+  ansible.builtin.debug:
+    var: current_release.stdout
 
 - name: Manage Satellite release configuration
   when: satellite_release_mode != 'preserve'
 
   block:
+
     - name: Retrieve available Satellite releases
       ansible.builtin.command:
         cmd: subscription-manager release --list
@@ -152,10 +306,9 @@
         fail_msg: >
           Requested RHEL release {{ requested_release }}
           is not available through Satellite.
+
           Verify the Content View, lifecycle environment,
           activation key and synchronized repositories.
-          Alternatively, configure preserve or explicit
-          release management mode.
 
     - name: Configure requested Satellite release
       ansible.builtin.command:
@@ -163,6 +316,8 @@
           - subscription-manager
           - release
           - "--set={{ requested_release }}"
+      environment:
+        LC_ALL: C
       when: >
         ('Release: ' ~ requested_release)
         not in (current_release.stdout_lines | map('trim') | list)
@@ -170,8 +325,18 @@
 
     - name: Clear cached repository metadata after release change
       ansible.builtin.command:
-        cmd: "{{ 'yum' if ansible_facts.distribution_major_version | int == 7 else 'dnf' }} clean all"
+        cmd: >-
+          {{
+            'yum'
+            if ansible_facts.distribution_major_version | int == 7
+            else 'dnf'
+          }} clean all
       when: release_configuration.changed | default(false)
+
+
+# ============================================================
+# Validate effective Satellite release
+# ============================================================
 
 - name: Verify effective Satellite release configuration
   ansible.builtin.command:
@@ -187,12 +352,15 @@
       - >
         ('Release: ' ~ requested_release)
         in (effective_release.stdout_lines | map('trim') | list)
-    fail_msg: Satellite release configuration does not match requested release
+    fail_msg: >
+      Satellite release configuration does not match
+      requested release {{ requested_release }}.
   when: satellite_release_mode != 'preserve'
 
 - name: Display effective Satellite release
   ansible.builtin.debug:
     msg:
+      - "Installed RHEL release: {{ satellite_installed_release }}"
       - "Release management mode: {{ satellite_release_mode }}"
       - "{{ effective_release.stdout }}"
 
@@ -238,6 +406,8 @@
   ansible.builtin.debug:
     msg:
       - "Host: {{ inventory_hostname }}"
+      - "RHEL major version: {{ satellite_rhel_major }}"
+      - "Installed release: {{ satellite_installed_release }}"
       - "Satellite: {{ satellite }}"
       - "Organization: {{ satellite_org }}"
       - "Release mode: {{ satellite_release_mode }}"
