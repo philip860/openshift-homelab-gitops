@@ -1,11 +1,20 @@
+
 apiVersion: kubevirt.io/v1
 kind: VirtualMachine
 metadata:
   name: pqc-rhel-08
+  namespace: pqc-readiness-lab
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
   labels:
     lab: pqc
+    app.kubernetes.io/name: pqc-rhel-08
+    app.kubernetes.io/part-of: pqc-readiness-lab
+    os: rhel8
+
 spec:
   runStrategy: Always
+
   dataVolumeTemplates:
     - metadata:
         name: pqc-rhel-08-root
@@ -18,54 +27,61 @@ spec:
           resources:
             requests:
               storage: 40Gi
+
   template:
     metadata:
       labels:
         lab: pqc
+        app.kubernetes.io/name: pqc-rhel-08
+        app.kubernetes.io/part-of: pqc-readiness-lab
+        os: rhel8
+
     spec:
+      hostname: pqc-rhel-08
+
+      nodeSelector:
+        duncan-networks.com/home-lan: "true"
+
       domain:
         cpu:
           cores: 2
+
         resources:
           requests:
             memory: 2Gi
+
         devices:
           disks:
             - name: root
               bootOrder: 1
               disk:
                 bus: virtio
+
             - name: cloudinit
               disk:
                 bus: virtio
+
           interfaces:
             - name: lan
               bridge: {}
               model: virtio
               macAddress: "02:00:00:20:01:08"
+
       networks:
         - name: lan
           multus:
-            networkName: CHANGE-ME-LAN
+            networkName: home-lan
+
       volumes:
         - name: root
           dataVolume:
             name: pqc-rhel-08-root
+
         - name: cloudinit
           cloudInitNoCloud:
-            userData: |
-              #cloud-config
-              hostname: pqc-rhel-08
-              fqdn: pqc-rhel-08.idm.duncan-networks.com
-              prefer_fqdn_over_hostname: true
-              ssh_pwauth: false
-              disable_root: true
-              users:
-                - name: cloud-user
-                  lock_passwd: true
-                  sudo: ALL=(ALL) NOPASSWD:ALL
-                  ssh_authorized_keys:
-                    - CHANGE-ME-SSH-PUBLIC-KEY
+            secretRef:
+              name: pqc-cloudinit-ssh
+
             networkData: |
               version: 2
               ethernets:
@@ -73,10 +89,13 @@ spec:
                   match:
                     macaddress: "02:00:00:20:01:08"
                   dhcp4: false
-                  addresses: [10.0.0.211/24]
+                  addresses:
+                    - 10.0.0.221/24
                   routes:
                     - to: 0.0.0.0/0
                       via: 10.0.0.1
                   nameservers:
-                    addresses: [10.0.0.113]
-                    search: [idm.duncan-networks.com]
+                    addresses:
+                      - 10.0.0.113
+                    search:
+                      - idm.duncan-networks.com
