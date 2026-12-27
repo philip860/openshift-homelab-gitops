@@ -72,7 +72,5 @@ controller_templates:
     playbook: automation/evaluate.yml
     execution_environment: aap-cac-ee
 
-    credentials: []
-
     become_enabled: false
     state: present
