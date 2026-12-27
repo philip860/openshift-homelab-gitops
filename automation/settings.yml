@@ -1,7 +1,14 @@
-satellite: CHANGE-ME.idm.duncan-networks.com
-satellite_org: CHANGE-ME
-consumer_rpm_sha256: CHANGE-ME
+
+---
+# Red Hat Satellite configuration
+satellite: satellite-01.idm.duncan-networks.com
+satellite_org: Duncan_Networks
+consumer_rpm_sha256: "45833da7a9218cfa247e52ac29bae4e54e5cc007e5dac4bcda2290b22786dc75"
+
+# Red Hat Identity Management configuration
 idm_domain: idm.duncan-networks.com
 idm_server: idm01.idm.duncan-networks.com
 idm_user: pduncan
+
+# Post-Quantum Cryptography configuration
 target_kex: mlkem768x25519-sha256
