@@ -55,3 +55,16 @@ pqc_remediation_post_reboot_delay: 30
 pqc_remediation_connection_timeout: 300
 
 pqc_remediation_backup_directory: /var/lib/pqc-remediation
+
+# ============================================================
+# Optional enterprise service validation
+# ============================================================
+
+# Validate existing Red Hat Satellite registration and
+# repository connectivity before and after PQC remediation.
+pqc_validate_satellite: false
+
+# Validate existing Red Hat Identity Management enrollment,
+# SSSD functionality and Kerberos authentication before
+# and after PQC remediation.
+pqc_validate_idm: false

@@ -26,7 +26,49 @@ controller_workflows:
 
 
   # ==========================================================
-  # Workflow 2 - PQC readiness and remediation
+  # Workflow 2 - PQC readiness assessment
+  # ==========================================================
+
+  - name: PQC - Readiness Assessment
+
+    description: >
+      Perform a read-only assessment of existing RHEL systems
+      to identify post-quantum cryptographic capabilities,
+      evaluate SSH cryptographic readiness, identify potential
+      remediation candidates and determine systems requiring
+      package upgrades or manual investigation.
+
+      This workflow does not modify cryptographic policies,
+      register systems, enroll systems or reboot servers.
+
+    organization: PQC Readiness Lab
+    inventory: PQC Lab Systems
+
+    state: present
+
+    simplified_workflow_nodes:
+
+      # ------------------------------------------------------
+      # Discover cryptographic capabilities
+      # ------------------------------------------------------
+
+      - identifier: assess
+        unified_job_template: PQC - Discover Readiness
+
+        success_nodes:
+          - evaluate
+
+
+      # ------------------------------------------------------
+      # Evaluate PQC readiness
+      # ------------------------------------------------------
+
+      - identifier: evaluate
+        unified_job_template: PQC - Evaluate Readiness
+
+
+  # ==========================================================
+  # Workflow 3 - PQC readiness and remediation
   # ==========================================================
 
   - name: PQC - Readiness and Remediation
@@ -76,11 +118,11 @@ controller_workflows:
         approval_node:
           name: PQC - Approve System Remediation
           description: >
-            Review the PQC evaluation results and identified
-            remediation candidates. Approve only after
-            confirming the maintenance window, recovery
-            procedures and authorization to modify and
-            reboot affected systems.
+            Review PQC evaluation results and identified
+            remediation candidates. Confirm the maintenance
+            window, recovery procedures and authorization
+            before modifying cryptographic policies and
+            rebooting affected systems.
 
           timeout: 86400
 
