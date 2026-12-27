@@ -8,9 +8,11 @@ controller_templates:
 
   - name: PQC - Onboard RHEL Systems
     description: >
-      Configure RHEL system identity, register with Red Hat
-      Satellite, validate repository access and enroll the
-      system into Red Hat Identity Management.
+      Onboard multiple RHEL systems, validate system identity,
+      DNS resolution and time synchronization. Optionally
+      register systems with Red Hat Satellite using
+      version-specific activation keys, validate repository
+      access and enroll systems into Red Hat Identity Management.
 
     organization: PQC Readiness Lab
     inventory: PQC Lab Systems
@@ -23,9 +25,11 @@ controller_templates:
     credentials:
       - PQC Lab SSH
       - PQC IdM Enrollment
-      - PQC Satellite RHEL 9
+      - PQC Satellite Registration
 
     become_enabled: true
+    allow_simultaneous: false
+
     state: present
 
 
@@ -51,6 +55,7 @@ controller_templates:
       - PQC Lab SSH
 
     become_enabled: true
+
     state: present
 
 
@@ -62,7 +67,9 @@ controller_templates:
     description: >
       Evaluate PQC discovery artifacts, validate assessment
       completeness, identify systems satisfying the SSH
-      PQC baseline and classify remediation candidates.
+      PQC baseline and classify remediation candidates,
+      operating system upgrade candidates and systems
+      requiring manual review.
 
     organization: PQC Readiness Lab
     inventory: PQC Lab Systems
@@ -73,7 +80,9 @@ controller_templates:
     execution_environment: aap-cac-ee
 
     become_enabled: false
+
     state: present
+
 
   # ==========================================================
   # PQC system remediation
@@ -82,9 +91,11 @@ controller_templates:
   - name: PQC - Remediate Systems
     description: >
       Remediate approved RHEL systems that do not satisfy
-      the SSH PQC baseline. Apply the validated cryptographic
-      policy, reboot systems, restore SSH connectivity and
-      validate Satellite and IdM functionality.
+      the SSH PQC baseline. Validate remediation eligibility,
+      preserve existing cryptographic configuration, apply
+      the approved cryptographic policy, reboot systems,
+      restore SSH connectivity and validate system functionality,
+      including Satellite and IdM integrations when enabled.
 
     organization: PQC Readiness Lab
     inventory: PQC Lab Systems
@@ -99,5 +110,6 @@ controller_templates:
 
     become_enabled: true
     ask_variables_on_launch: true
+    allow_simultaneous: false
 
     state: present
