@@ -1,38 +1,122 @@
-- name: Detect existing subscription identity
+
+---
+- name: Detect existing Satellite subscription identity
   ansible.builtin.stat:
     path: /etc/pki/consumer/cert.pem
   register: consumer
-- name: Register a new consumer
+
+- name: Register system with Red Hat Satellite
   when: not consumer.stat.exists
+
   block:
-    - name: Require injected activation key
+    - name: Require injected Satellite activation key
       ansible.builtin.assert:
-        that: lookup('env', 'SAT_ACTIVATION_KEY') | length > 0
+        that:
+          - lookup('ansible.builtin.env', 'SAT_ACTIVATION_KEY') | length > 0
+        fail_msg: Satellite activation key was not injected
       no_log: true
-    - name: Download pinned Satellite CA package over trusted HTTPS
+
+    - name: Validate configured consumer RPM checksum
+      ansible.builtin.assert:
+        that:
+          - consumer_rpm_sha256 is match('^[0-9a-fA-F]{64}$')
+        fail_msg: A trusted Satellite consumer RPM checksum is required
+
+    - name: Download and verify Satellite consumer RPM
       ansible.builtin.get_url:
-        url: "https://{{ satellite }}/pub/katello-ca-consumer-latest.noarch.rpm"
-        dest: /var/tmp/pqc-consumer.rpm
+        url: "{{ consumer_rpm_url }}"
+        dest: "{{ consumer_rpm_destination }}"
         checksum: "sha256:{{ consumer_rpm_sha256 }}"
+        validate_certs: true
+        owner: root
+        group: root
         mode: '0600'
-    - name: Install verified consumer package
-      ansible.builtin.command: rpm -Uvh --replacepkgs /var/tmp/pqc-consumer.rpm
-    - name: Register without replacing existing identity
+        timeout: 60
+
+    - name: Install verified Satellite consumer RPM
+      ansible.builtin.command:
+        argv:
+          - rpm
+          - -Uvh
+          - --replacepkgs
+          - "{{ consumer_rpm_destination }}"
+
+    - name: Register system using Satellite activation key
       ansible.builtin.command:
         argv:
           - subscription-manager
           - register
           - "--org={{ satellite_org }}"
-          - "--activationkey={{ lookup('env', 'SAT_ACTIVATION_KEY') }}"
+          - "--activationkey={{ lookup('ansible.builtin.env', 'SAT_ACTIVATION_KEY') }}"
       no_log: true
-- name: Check subscription, endpoint, organization and repositories
+
+  always:
+    - name: Remove downloaded consumer RPM
+      ansible.builtin.file:
+        path: "{{ consumer_rpm_destination }}"
+        state: absent
+
+- name: Validate Satellite subscription identity
+  ansible.builtin.command:
+    cmd: subscription-manager identity
+  environment:
+    LC_ALL: C
+  register: subscription_identity
+  changed_when: false
+
+- name: Verify Satellite organization
+  ansible.builtin.assert:
+    that:
+      - "('org ID: ' ~ satellite_org) in subscription_identity.stdout_lines"
+    fail_msg: System is not registered to the expected Satellite organization
+
+- name: Verify configured Satellite endpoint
   ansible.builtin.shell: |
     set -eo pipefail
-    export LC_ALL=C
-    subscription-manager identity | grep -Fx {{ ('org ID: ' ~ satellite_org) | quote }}
-    subscription-manager config --list | awk '$1=="hostname"{print $3}' | tr -d '[]' | grep -Fxi {{ satellite | quote }}
-    subscription-manager repos --list-enabled | grep 'Repo ID:'
-    dnf -q makecache --refresh
+
+    subscription-manager config --list \
+      | awk '$1=="hostname"{print $3}' \
+      | tr -d '[]' \
+      | grep -Fxi {{ satellite | quote }}
   args:
     executable: /bin/bash
+  environment:
+    LC_ALL: C
   changed_when: false
+
+- name: Retrieve enabled Satellite repositories
+  ansible.builtin.command:
+    cmd: subscription-manager repos --list-enabled
+  environment:
+    LC_ALL: C
+  register: satellite_repositories
+  changed_when: false
+
+- name: Verify enabled repositories
+  ansible.builtin.assert:
+    that:
+      - "'Repo ID:' in satellite_repositories.stdout"
+    fail_msg: >
+      No enabled repositories found.
+      Verify the activation key and Content View.
+
+- name: Refresh repository metadata on RHEL 8 and later
+  ansible.builtin.command:
+    cmd: dnf -q makecache --refresh
+  when: ansible_facts.distribution_major_version | int >= 8
+  changed_when: false
+
+- name: Refresh repository metadata on RHEL 7
+  ansible.builtin.command:
+    cmd: yum -q makecache
+  when: ansible_facts.distribution_major_version | int == 7
+  changed_when: false
+
+- name: Report successful Satellite registration
+  ansible.builtin.debug:
+    msg:
+      - "Host: {{ inventory_hostname }}"
+      - "Satellite: {{ satellite }}"
+      - "Organization: {{ satellite_org }}"
+      - "Registration: SUCCESS"
+      - "Repository access: VALID"
