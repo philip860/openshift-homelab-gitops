@@ -10,6 +10,7 @@
     aap_token: "{{ controller_oauthtoken }}"
     aap_validate_certs: true
     aap_configuration_secure_logging: true
+    aap_configuration_async_dir: /tmp/aap-cac-async
 
   vars_files:
     - configuration/organizations.yml
@@ -24,6 +25,12 @@
     - configuration/workflow_job_templates.yml
 
   tasks:
+    - name: Prepare asynchronous job directory
+      ansible.builtin.file:
+        path: "{{ aap_configuration_async_dir }}"
+        state: directory
+        mode: "0700"
+
     - name: Load bootstrap credentials
       ansible.builtin.import_tasks:
         file: tasks/load_bootstrap_secrets.yml
