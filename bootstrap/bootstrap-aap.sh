@@ -11,6 +11,7 @@ export AAP_CAC_IMAGE="${AAP_CAC_IMAGE:-image-registry.openshift-image-registry.s
 
 CAC_LOCAL_IMAGE="${CAC_LOCAL_IMAGE:-aap-cac-ee:latest}"
 INSECURE=false
+export AAP_VALIDATE_CERTS=true
 
 # Error handling
 die() {
@@ -24,8 +25,9 @@ usage() {
 Usage: $0 [OPTIONS]
 
 Options:
-  --insecure    Disable OpenShift API TLS verification
-  -h, --help    Display this help message
+  --insecure      Disable OpenShift API TLS verification
+  --insecure-aap  Disable AAP API TLS verification
+  -h, --help      Display this help message
 
 Environment variables:
   AAP_CAC_IMAGE    Published AAP Execution Environment image
@@ -36,7 +38,10 @@ Environment variables:
 Examples:
   $0
   $0 --insecure
+  $0 --insecure-aap
+  $0 --insecure --insecure-aap
   OCP_CA_FILE=/path/to/ocp-ca.pem $0
+  AAP_CA_FILE=/path/to/aap-ca.pem $0
 EOF
 }
 
@@ -45,6 +50,10 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --insecure)
             INSECURE=true
+            shift
+            ;;
+        --insecure-aap)
+            export AAP_VALIDATE_CERTS=false
             shift
             ;;
         -h|--help)
@@ -62,7 +71,8 @@ echo "Starting AAP Configuration as Code bootstrap"
 echo "=================================================="
 echo "Local EE: ${CAC_LOCAL_IMAGE}"
 echo "AAP EE:   ${AAP_CAC_IMAGE}"
-echo "Insecure: ${INSECURE}"
+echo "OpenShift insecure: ${INSECURE}"
+echo "AAP TLS verification: ${AAP_VALIDATE_CERTS}"
 echo
 
 # Validate prerequisites
@@ -200,11 +210,20 @@ unset token
 # Configure optional container arguments
 args=()
 
-# Optional AAP CA certificate
+# Configure AAP API certificate trust
 echo
 echo "[5/7] Configuring AAP API certificate trust"
 
-if [[ -n ${AAP_CA_FILE:-} ]]; then
+if [[ "$AAP_VALIDATE_CERTS" == "false" ]]; then
+
+    echo "WARNING: AAP API TLS verification disabled"
+    echo "WARNING: Use this option only in trusted lab environments"
+
+    if [[ -n ${AAP_CA_FILE:-} ]]; then
+        echo "WARNING: AAP_CA_FILE ignored because --insecure-aap is enabled"
+    fi
+
+elif [[ -n ${AAP_CA_FILE:-} ]]; then
 
     [[ -r "$AAP_CA_FILE" ]] \
         || die "Unable to read AAP CA: ${AAP_CA_FILE}"
@@ -220,6 +239,7 @@ if [[ -n ${AAP_CA_FILE:-} ]]; then
 
 else
 
+    echo "AAP API TLS verification enabled"
     echo "Using default EE certificate trust"
 
 fi
@@ -247,6 +267,7 @@ podman run --rm \
     -v "$tmp:/bootstrap-auth:ro,Z" \
     -e K8S_AUTH_KUBECONFIG=/bootstrap-auth/config \
     -e AAP_CAC_IMAGE \
+    -e AAP_VALIDATE_CERTS \
     "${args[@]}" \
     --entrypoint ansible-playbook \
     "${CAC_LOCAL_IMAGE}" \

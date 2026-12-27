@@ -1,3 +1,4 @@
+
 ---
 - name: Bootstrap PQC AAP configuration
   hosts: localhost
@@ -8,7 +9,7 @@
     ansible_python_interpreter: "{{ ansible_playbook_python }}"
     aap_hostname: "{{ controller_host }}"
     aap_token: "{{ controller_oauthtoken }}"
-    aap_validate_certs: true
+    aap_validate_certs: "{{ lookup('ansible.builtin.env', 'AAP_VALIDATE_CERTS') | default('true', true) | bool }}"
     aap_configuration_secure_logging: true
     aap_configuration_async_dir: /tmp/aap-cac-async
 
