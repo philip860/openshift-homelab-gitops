@@ -2,12 +2,17 @@
 ---
 controller_workflows:
 
+  # ==========================================================
+  # Workflow 1 - RHEL system onboarding
+  # ==========================================================
+
   - name: PQC - System Onboarding
+
     description: >
-      Automate RHEL system onboarding, Satellite registration,
-      IdM enrollment, PQC discovery, readiness evaluation,
-      administrator-approved remediation and post-remediation
-      validation.
+      Onboard newly provisioned RHEL systems by configuring
+      system identity, registering with Red Hat Satellite,
+      validating repository access and enrolling systems
+      into Red Hat Identity Management.
 
     organization: PQC Readiness Lab
     inventory: PQC Lab Systems
@@ -16,20 +21,33 @@ controller_workflows:
 
     simplified_workflow_nodes:
 
-      # ======================================================
-      # Step 1 - System onboarding
-      # ======================================================
-
       - identifier: onboard
         unified_job_template: PQC - Onboard RHEL Systems
 
-        success_nodes:
-          - assess
 
+  # ==========================================================
+  # Workflow 2 - PQC readiness and remediation
+  # ==========================================================
 
-      # ======================================================
-      # Step 2 - Initial PQC discovery
-      # ======================================================
+  - name: PQC - Readiness and Remediation
+
+    description: >
+      Assess existing RHEL systems for post-quantum
+      cryptographic readiness, identify remediation
+      candidates, obtain administrator approval, apply
+      validated cryptographic policy changes, reboot
+      affected systems and verify post-remediation readiness.
+
+    organization: PQC Readiness Lab
+    inventory: PQC Lab Systems
+
+    state: present
+
+    simplified_workflow_nodes:
+
+      # ------------------------------------------------------
+      # Step 1 - Discover PQC readiness
+      # ------------------------------------------------------
 
       - identifier: assess
         unified_job_template: PQC - Discover Readiness
@@ -38,9 +56,9 @@ controller_workflows:
           - evaluate
 
 
-      # ======================================================
-      # Step 3 - Evaluate PQC readiness
-      # ======================================================
+      # ------------------------------------------------------
+      # Step 2 - Evaluate discovery results
+      # ------------------------------------------------------
 
       - identifier: evaluate
         unified_job_template: PQC - Evaluate Readiness
@@ -49,27 +67,30 @@ controller_workflows:
           - approve_remediation
 
 
-      # ======================================================
-      # Step 4 - Administrator approval
-      # ======================================================
+      # ------------------------------------------------------
+      # Step 3 - Administrator approval
+      # ------------------------------------------------------
 
       - identifier: approve_remediation
 
         approval_node:
           name: PQC - Approve System Remediation
           description: >
-            Review the PQC evaluation artifacts and affected
-            RHEL systems before approving cryptographic policy
-            changes and system reboots.
+            Review the PQC evaluation results and identified
+            remediation candidates. Approve only after
+            confirming the maintenance window, recovery
+            procedures and authorization to modify and
+            reboot affected systems.
+
           timeout: 86400
 
         success_nodes:
           - remediate
 
 
-      # ======================================================
-      # Step 5 - Remediate approved systems
-      # ======================================================
+      # ------------------------------------------------------
+      # Step 4 - Remediate approved systems
+      # ------------------------------------------------------
 
       - identifier: remediate
         unified_job_template: PQC - Remediate Systems
@@ -81,9 +102,9 @@ controller_workflows:
           - reassess
 
 
-      # ======================================================
-      # Step 6 - Post-remediation discovery
-      # ======================================================
+      # ------------------------------------------------------
+      # Step 5 - Post-remediation discovery
+      # ------------------------------------------------------
 
       - identifier: reassess
         unified_job_template: PQC - Discover Readiness
@@ -92,9 +113,9 @@ controller_workflows:
           - reevaluate
 
 
-      # ======================================================
-      # Step 7 - Final PQC evaluation
-      # ======================================================
+      # ------------------------------------------------------
+      # Step 6 - Final readiness evaluation
+      # ------------------------------------------------------
 
       - identifier: reevaluate
         unified_job_template: PQC - Evaluate Readiness
