@@ -1,0 +1,4 @@
+gateway_organizations:
+- name: PQC Readiness Lab
+  description: Post-quantum cryptography readiness lab
+  state: present

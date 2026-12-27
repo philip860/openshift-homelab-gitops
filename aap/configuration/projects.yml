@@ -1,0 +1,8 @@
+controller_projects:
+- name: PQC Readiness Lab Automation
+  organization: PQC Readiness Lab
+  scm_type: git
+  scm_url: https://github.com/philip860/openshift-homelab-gitops.git
+  scm_branch: main
+  scm_update_on_launch: true
+  wait: true

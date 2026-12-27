@@ -1,0 +1,35 @@
+- name: Bootstrap PQC AAP configuration
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    aap_hostname: "{{ controller_host }}"
+    aap_token: "{{ controller_oauthtoken }}"
+    aap_validate_certs: true
+  vars_files:
+    - configuration/organizations.yml
+    - configuration/credential_types.yml
+    - configuration/credentials.yml
+    - configuration/execution_environments.yml
+    - configuration/projects.yml
+    - configuration/inventories.yml
+    - configuration/hosts.yml
+    - configuration/job_templates.yml
+    - configuration/workflow_job_templates.yml
+  tasks:
+    - ansible.builtin.import_tasks: tasks/load_bootstrap_secrets.yml
+    - name: Configure AAP resources in dependency order
+      ansible.builtin.include_role:
+        name: "infra.aap_configuration.{{ item }}"
+      loop:
+        - gateway_organizations
+        - controller_credential_types
+        - controller_credentials
+        - controller_execution_environments
+        - controller_projects
+        - controller_inventories
+        - controller_hosts
+        - controller_job_templates
+        - controller_workflow_job_templates
+      no_log: true

@@ -1,0 +1,1 @@
+controller_execution_environments: "{{ [{'name': 'PQC CaC EE', 'image': lookup('env', 'AAP_CAC_IMAGE'), 'organization': 'PQC Readiness Lab'}] if lookup('env', 'AAP_CAC_IMAGE') | length > 0 else [] }}"

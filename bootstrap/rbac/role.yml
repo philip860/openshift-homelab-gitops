@@ -1,0 +1,10 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: aap-cac-bootstrap
+  namespace: aap
+rules:
+- apiGroups: [""]
+  resources: [secrets]
+  resourceNames: [aap-admin-api-creds, pqc-ssh-creds, pqc-idm-creds, pqc-satellite-creds]
+  verbs: [get]
