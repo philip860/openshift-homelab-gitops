@@ -7,7 +7,7 @@ namespace: pqc-readiness-lab
 resources:
   - network/home-lan.yaml
   # - pqc-rhel-07.yaml
-  # - pqc-rhel-08.yaml
+  - pqc-rhel-08.yaml
   - pqc-rhel-09.yaml
   # - pqc-rhel-10.yaml
 
