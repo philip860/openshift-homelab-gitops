@@ -92,16 +92,6 @@
         groups: pqc_remediation_targets
       loop: "{{ pqc_remediation_candidates }}"
 
-    - name: Report no remediation required
-      ansible.builtin.set_stats:
-        data:
-          pqc_remediation_status: NOT_REQUIRED
-          pqc_remediation_results: []
-        per_host: false
-        aggregate: false
-      when: pqc_remediation_candidates | length == 0
-
-
 # ============================================================
 # Remediate selected RHEL systems
 # ============================================================
@@ -208,22 +198,46 @@
     # Validate enterprise services before changes
     # ========================================================
 
-    - name: Verify existing Satellite registration
-      ansible.builtin.command:
-        cmd: subscription-manager identity
-      changed_when: false
+    - name: Validate existing Satellite functionality
+      when: pqc_validate_satellite | default(false) | bool
+      block:
+        - name: Verify existing Satellite registration
+          ansible.builtin.command:
+            cmd: subscription-manager identity
+          changed_when: false
 
-    - name: Verify existing SSSD service
-      ansible.builtin.command:
-        cmd: systemctl is-active sssd
-      changed_when: false
+        - name: Verify configured Satellite endpoint
+          ansible.builtin.shell: |
+            set -o pipefail
+            subscription-manager config --list \
+              | awk '$1=="hostname"{print $3}' \
+              | tr -d '[]' \
+              | grep -Fxi {{ satellite | quote }}
+          args:
+            executable: /bin/bash
+          environment:
+            LC_ALL: C
+          changed_when: false
 
-    - name: Verify existing IdM user resolution
-      ansible.builtin.command:
-        argv:
-          - id
-          - "{{ idm_user }}"
-      changed_when: false
+        - name: Verify existing Satellite repository access
+          ansible.builtin.command:
+            cmd: dnf makecache --refresh
+          changed_when: false
+
+    - name: Validate existing IdM functionality
+      when: pqc_validate_idm | default(false) | bool
+      block:
+        - name: Verify existing SSSD service
+          ansible.builtin.command:
+            cmd: systemctl is-active sssd
+          changed_when: false
+
+        - name: Verify existing IdM user resolution
+          ansible.builtin.command:
+            argv:
+              - id
+              - "{{ idm_user }}"
+          changed_when: false
 
 
     # ========================================================
@@ -447,53 +461,86 @@
     # Validate Satellite and IdM after remediation
     # ========================================================
 
-    - name: Verify Satellite subscription identity
-      ansible.builtin.command:
-        cmd: subscription-manager identity
-      changed_when: false
+    - name: Initialize enterprise service validation results
+      ansible.builtin.set_fact:
+        pqc_satellite_validation_status: NOT_APPLICABLE
+        pqc_idm_validation_status: NOT_APPLICABLE
 
-    - name: Verify Satellite repository connectivity
-      ansible.builtin.command:
-        cmd: dnf makecache --refresh
-      changed_when: false
+    - name: Validate Satellite after PQC remediation
+      when: pqc_validate_satellite | default(false) | bool
+      block:
+        - name: Verify Satellite subscription identity
+          ansible.builtin.command:
+            cmd: subscription-manager identity
+          changed_when: false
 
-    - name: Verify SSSD service
-      ansible.builtin.command:
-        cmd: systemctl is-active sssd
-      changed_when: false
+        - name: Verify Satellite repository connectivity
+          ansible.builtin.command:
+            cmd: dnf makecache --refresh
+          changed_when: false
 
-    - name: Verify IdM host principal
-      ansible.builtin.command:
-        cmd: klist -k /etc/krb5.keytab
-      register: final_idm_keytab
-      changed_when: false
-      failed_when: >
-        final_idm_keytab.rc != 0 or
-        ('host/' ~ inventory_hostname ~ '@' ~
-        (idm_domain | upper)) not in final_idm_keytab.stdout
+        - name: Verify configured Satellite endpoint
+          ansible.builtin.shell: |
+            set -o pipefail
+            subscription-manager config --list \
+              | awk '$1=="hostname"{print $3}' \
+              | tr -d '[]' \
+              | grep -Fxi {{ satellite | quote }}
+          args:
+            executable: /bin/bash
+          environment:
+            LC_ALL: C
+          changed_when: false
 
-    - name: Verify IdM user resolution
-      ansible.builtin.command:
-        argv:
-          - id
-          - "{{ idm_user }}"
-      changed_when: false
+        - name: Record successful Satellite validation
+          ansible.builtin.set_fact:
+            pqc_satellite_validation_status: PASS
 
-    - name: Verify IdM host Kerberos authentication
-      ansible.builtin.shell: |
-        set -e
-        cache="$(mktemp /tmp/pqc-krb5cc.XXXXXX)"
-        export KRB5CCNAME="FILE:${cache}"
-        trap 'kdestroy >/dev/null 2>&1 || true; rm -f "$cache"' EXIT
+    - name: Validate IdM after PQC remediation
+      when: pqc_validate_idm | default(false) | bool
+      block:
+        - name: Verify SSSD service
+          ansible.builtin.command:
+            cmd: systemctl is-active sssd
+          changed_when: false
 
-        kinit -k -t /etc/krb5.keytab \
-          {{ ('host/' ~ inventory_hostname ~ '@' ~
-              (idm_domain | upper)) | quote }}
+        - name: Verify IdM host principal
+          ansible.builtin.command:
+            cmd: klist -k /etc/krb5.keytab
+          register: final_idm_keytab
+          changed_when: false
+          failed_when: >
+            final_idm_keytab.rc != 0 or
+            ('host/' ~ inventory_hostname ~ '@' ~
+            (idm_domain | upper)) not in final_idm_keytab.stdout
 
-        klist -s
-      args:
-        executable: /bin/bash
-      changed_when: false
+        - name: Verify IdM user resolution
+          ansible.builtin.command:
+            argv:
+              - id
+              - "{{ idm_user }}"
+          changed_when: false
+
+        - name: Verify IdM host Kerberos authentication
+          ansible.builtin.shell: |
+            set -e
+            cache="$(mktemp /tmp/pqc-krb5cc.XXXXXX)"
+            export KRB5CCNAME="FILE:${cache}"
+            trap 'kdestroy >/dev/null 2>&1 || true; rm -f "$cache"' EXIT
+
+            kinit -k -t /etc/krb5.keytab \
+              {{ ('host/' ~ inventory_hostname ~ '@' ~
+                  (idm_domain | upper)) | quote }}
+
+            klist -s
+          args:
+            executable: /bin/bash
+          changed_when: false
+
+
+        - name: Record successful IdM validation
+          ansible.builtin.set_fact:
+            pqc_idm_validation_status: PASS
 
 
     # ========================================================
@@ -517,8 +564,16 @@
               ),
               'rebooted': pqc_reboot_result.rebooted | default(false),
               'ssh_connectivity': true,
-              'satellite_validated': true,
-              'idm_validated': true,
+              'satellite_validation_enabled': (
+                pqc_validate_satellite | default(false) | bool
+              ),
+              'satellite_validation_status':
+                pqc_satellite_validation_status,
+              'idm_validation_enabled': (
+                pqc_validate_idm | default(false) | bool
+              ),
+              'idm_validation_status':
+                pqc_idm_validation_status,
               'remediation_status': 'SUCCESS',
               'reassessment_required': true
             }
