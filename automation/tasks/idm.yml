@@ -1,0 +1,36 @@
+- name: Install IdM client
+  ansible.builtin.package:
+    name: ipa-client
+    state: present
+- name: Detect previous enrollment
+  ansible.builtin.stat:
+    path: /etc/ipa/default.conf
+  register: enrolled
+- name: Join using a pre-created host and one-time password
+  when: not enrolled.stat.exists
+  block:
+    - name: Require a host-specific OTP
+      ansible.builtin.assert:
+        that: lookup('env', 'IPA_HOST_OTP') | length > 0
+      no_log: true
+    - name: Enroll this guest
+      ansible.builtin.command:
+        argv:
+          - ipa-client-install
+          - --unattended
+          - --mkhomedir
+          - "--hostname={{ inventory_hostname }}"
+          - "--server={{ idm_server }}"
+          - "--domain={{ idm_domain }}"
+          - "--realm={{ idm_domain | upper }}"
+          - "--password={{ lookup('env', 'IPA_HOST_OTP') }}"
+      no_log: true
+- name: Check SSSD, host principal and IdM identity
+  ansible.builtin.shell: |
+    set -eo pipefail
+    systemctl is-active sssd
+    klist -k | grep -F {{ ('host/' ~ inventory_hostname ~ '@' ~ (idm_domain | upper)) | quote }}
+    id {{ idm_user | quote }}
+  args:
+    executable: /bin/bash
+  changed_when: false

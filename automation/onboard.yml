@@ -1,0 +1,50 @@
+- name: Onboard PQC guests
+  hosts: pqc
+  serial: 1
+  any_errors_fatal: true
+  gather_facts: false
+  become: true
+  vars_files: [settings.yml]
+  tasks:
+    - name: Require one host per enrollment credential
+      ansible.builtin.assert:
+        that: ansible_play_hosts_all | length == 1
+    - name: Wait for authenticated SSH
+      ansible.builtin.wait_for_connection:
+        timeout: 600
+    - name: Wait for first boot
+      ansible.builtin.command: cloud-init status --wait
+      changed_when: false
+    - name: Collect system facts
+      ansible.builtin.setup:
+    - name: Check target identity and settings
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution == 'RedHat'
+          - ansible_facts.distribution_major_version | int == expected_major | int
+          - ansible_facts.fqdn == inventory_hostname
+          - ansible_host in ansible_facts.all_ipv4_addresses
+          - "'CHANGE-ME' not in satellite"
+          - "'CHANGE-ME' not in satellite_org"
+          - consumer_rpm_sha256 is match('^[0-9a-fA-F]{64}$')
+    - name: Check DNS and time
+      ansible.builtin.shell: |
+        set -eo pipefail
+        getent ahostsv4 {{ inventory_hostname | quote }} | awk '{print $1}' | grep -Fx {{ ansible_host | quote }}
+        getent hosts {{ ansible_host | quote }} | awk '{print $2}' | grep -Fxi {{ inventory_hostname | quote }}
+        getent hosts {{ satellite | quote }}
+        getent hosts {{ idm_server | quote }}
+        timedatectl show -p NTPSynchronized --value | grep -x yes
+      args:
+        executable: /bin/bash
+      changed_when: false
+    - name: Save initial package evidence in job output
+      ansible.builtin.command: rpm -q openssh-server openssl crypto-policies
+      register: initial
+      changed_when: false
+      failed_when: initial.rc > 1
+    - ansible.builtin.debug:
+        var: initial.stdout_lines
+    - ansible.builtin.import_tasks: tasks/satellite.yml
+    - ansible.builtin.import_tasks: tasks/idm.yml
+- ansible.builtin.import_playbook: assess.yml

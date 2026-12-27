@@ -1,0 +1,60 @@
+- name: Assess the SSH hybrid key exchange baseline
+  hosts: pqc
+  become: true
+  vars_files: [settings.yml]
+  tasks:
+    - name: Collect host evidence
+      ansible.builtin.command: "{{ item }}"
+      loop:
+        - update-crypto-policies --show
+        - cat /proc/sys/crypto/fips_enabled
+        - openssl version
+        - ssh -Q kex
+        - /usr/sbin/sshd -T
+      register: evidence
+      changed_when: false
+      failed_when: false
+    - name: Observe a fresh default connection from the execution environment
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command:
+        argv:
+          - ssh
+          - -vv
+          - -o
+          - BatchMode=yes
+          - -o
+          - StrictHostKeyChecking=yes
+          - -o
+          - ConnectTimeout=10
+          - -S
+          - none
+          - "cloud-user@{{ ansible_host }}"
+          - "true"
+      register: probe
+      changed_when: false
+      failed_when: false
+    - name: Extract evidence
+      ansible.builtin.set_fact:
+        server_kex: "{{ evidence.results[4].stdout_lines | select('match', '^kexalgorithms ') | first | default('') | regex_replace('^kexalgorithms ', '') }}"
+        observed: "{{ probe.stderr | regex_findall('kex: algorithm: ([a-zA-Z0-9@._+-]+)') | first | default('unknown') }}"
+    - name: Build report
+      ansible.builtin.set_fact:
+        report:
+          host: "{{ inventory_hostname }}"
+          os: "{{ ansible_facts.distribution_version }}"
+          policy: "{{ evidence.results[0].stdout | default('unknown', true) }}"
+          fips: "{{ evidence.results[1].stdout | default('unknown', true) }}"
+          openssl: "{{ evidence.results[2].stdout | default('unknown', true) }}"
+          guest_client_support: "{{ target_kex in evidence.results[3].stdout_lines if evidence.results[3].rc == 0 else 'unknown' }}"
+          server_offers_target: "{{ target_kex in server_kex.split(',') if server_kex else 'unknown' }}"
+          negotiated: "{{ observed }}"
+          ssh_baseline: "{{ 'UNKNOWN' if probe.rc | default(1) != 0 or observed == 'unknown' or not server_kex else ('PASS' if observed == target_kex and target_kex in server_kex.split(',') else 'REVIEW') }}"
+    - ansible.builtin.debug:
+        var: report
+    - name: Publish AAP workflow artifact
+      ansible.builtin.set_stats:
+        data:
+          pqc_reports: "{{ ansible_play_hosts | map('extract', hostvars, 'report') | list }}"
+          missing_hosts: "{{ ansible_play_hosts_all | difference(ansible_play_hosts) }}"
+      run_once: true

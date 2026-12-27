@@ -1,0 +1,82 @@
+apiVersion: kubevirt.io/v1
+kind: VirtualMachine
+metadata:
+  name: pqc-rhel-09
+  labels:
+    lab: pqc
+spec:
+  runStrategy: Always
+  dataVolumeTemplates:
+    - metadata:
+        name: pqc-rhel-09-root
+      spec:
+        sourceRef:
+          kind: DataSource
+          name: rhel9
+          namespace: openshift-virtualization-os-images
+        storage:
+          resources:
+            requests:
+              storage: 40Gi
+  template:
+    metadata:
+      labels:
+        lab: pqc
+    spec:
+      domain:
+        cpu:
+          cores: 2
+        resources:
+          requests:
+            memory: 4Gi
+        devices:
+          disks:
+            - name: root
+              bootOrder: 1
+              disk:
+                bus: virtio
+            - name: cloudinit
+              disk:
+                bus: virtio
+          interfaces:
+            - name: lan
+              bridge: {}
+              model: virtio
+              macAddress: "02:00:00:20:01:09"
+      networks:
+        - name: lan
+          multus:
+            networkName: CHANGE-ME-LAN
+      volumes:
+        - name: root
+          dataVolume:
+            name: pqc-rhel-09-root
+        - name: cloudinit
+          cloudInitNoCloud:
+            userData: |
+              #cloud-config
+              hostname: pqc-rhel-09
+              fqdn: pqc-rhel-09.idm.duncan-networks.com
+              prefer_fqdn_over_hostname: true
+              ssh_pwauth: false
+              disable_root: true
+              users:
+                - name: cloud-user
+                  lock_passwd: true
+                  sudo: ALL=(ALL) NOPASSWD:ALL
+                  ssh_authorized_keys:
+                    - CHANGE-ME-SSH-PUBLIC-KEY
+            networkData: |
+              version: 2
+              ethernets:
+                lan:
+                  match:
+                    macaddress: "02:00:00:20:01:09"
+                  dhcp4: false
+                  addresses: [10.0.0.212/24]
+                  routes:
+                    - to: 0.0.0.0/0
+                      via: 10.0.0.1
+                  nameservers:
+                    addresses: [10.0.0.113]
+                    search: [idm.duncan-networks.com]

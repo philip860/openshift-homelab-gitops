@@ -1,0 +1,38 @@
+- name: Detect existing subscription identity
+  ansible.builtin.stat:
+    path: /etc/pki/consumer/cert.pem
+  register: consumer
+- name: Register a new consumer
+  when: not consumer.stat.exists
+  block:
+    - name: Require injected activation key
+      ansible.builtin.assert:
+        that: lookup('env', 'SAT_ACTIVATION_KEY') | length > 0
+      no_log: true
+    - name: Download pinned Satellite CA package over trusted HTTPS
+      ansible.builtin.get_url:
+        url: "https://{{ satellite }}/pub/katello-ca-consumer-latest.noarch.rpm"
+        dest: /var/tmp/pqc-consumer.rpm
+        checksum: "sha256:{{ consumer_rpm_sha256 }}"
+        mode: '0600'
+    - name: Install verified consumer package
+      ansible.builtin.command: rpm -Uvh --replacepkgs /var/tmp/pqc-consumer.rpm
+    - name: Register without replacing existing identity
+      ansible.builtin.command:
+        argv:
+          - subscription-manager
+          - register
+          - "--org={{ satellite_org }}"
+          - "--activationkey={{ lookup('env', 'SAT_ACTIVATION_KEY') }}"
+      no_log: true
+- name: Check subscription, endpoint, organization and repositories
+  ansible.builtin.shell: |
+    set -eo pipefail
+    export LC_ALL=C
+    subscription-manager identity | grep -Fx {{ ('org ID: ' ~ satellite_org) | quote }}
+    subscription-manager config --list | awk '$1=="hostname"{print $3}' | tr -d '[]' | grep -Fxi {{ satellite | quote }}
+    subscription-manager repos --list-enabled | grep 'Repo ID:'
+    dnf -q makecache --refresh
+  args:
+    executable: /bin/bash
+  changed_when: false

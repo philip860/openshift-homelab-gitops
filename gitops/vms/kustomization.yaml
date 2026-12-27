@@ -1,0 +1,8 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: pqc-readiness-lab
+resources:
+  - pqc-rhel-09.yaml
+  # - pqc-rhel-10.yaml
+  # - pqc-rhel-08.yaml
+  # - pqc-rhel-07.yaml

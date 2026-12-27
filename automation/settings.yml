@@ -1,0 +1,7 @@
+satellite: CHANGE-ME.idm.duncan-networks.com
+satellite_org: CHANGE-ME
+consumer_rpm_sha256: CHANGE-ME
+idm_domain: idm.duncan-networks.com
+idm_server: idm01.idm.duncan-networks.com
+idm_user: pduncan
+target_kex: mlkem768x25519-sha256

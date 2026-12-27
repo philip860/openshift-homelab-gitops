@@ -1,0 +1,32 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: pqc-lab
+  namespace: openshift-gitops
+spec:
+  sourceRepos:
+    - https://github.com/CHANGE-ME/pqc-lab.git
+  destinations:
+    - namespace: pqc-readiness-lab
+      server: https://kubernetes.default.svc
+  namespaceResourceWhitelist:
+    - group: kubevirt.io
+      kind: VirtualMachine
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: pqc-lab
+  namespace: openshift-gitops
+spec:
+  project: pqc-lab
+  source:
+    repoURL: https://github.com/CHANGE-ME/pqc-lab.git
+    targetRevision: main
+    path: gitops/vms
+  destination:
+    namespace: pqc-readiness-lab
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    syncOptions:
+      - ApplyOutOfSyncOnly=true
