@@ -1,17 +1,37 @@
+---
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
   name: pqc-lab
   namespace: openshift-gitops
 spec:
+  description: Post-Quantum Cryptography Readiness Lab
+
   sourceRepos:
-    - https://github.com/CHANGE-ME/pqc-lab.git
+    - https://github.com/philip860/openshift-homelab-gitops.git
+
   destinations:
     - namespace: pqc-readiness-lab
       server: https://kubernetes.default.svc
+
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+
   namespaceResourceWhitelist:
     - group: kubevirt.io
       kind: VirtualMachine
+    - group: cdi.kubevirt.io
+      kind: DataVolume
+    - group: ""
+      kind: PersistentVolumeClaim
+    - group: ""
+      kind: Secret
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: Service
+
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -20,13 +40,25 @@ metadata:
   namespace: openshift-gitops
 spec:
   project: pqc-lab
+
   source:
-    repoURL: https://github.com/CHANGE-ME/pqc-lab.git
+    repoURL: https://github.com/philip860/openshift-homelab-gitops.git
     targetRevision: main
     path: gitops/vms
+
   destination:
     namespace: pqc-readiness-lab
     server: https://kubernetes.default.svc
+
   syncPolicy:
+    managedNamespaceMetadata:
+      labels:
+        argocd.argoproj.io/managed-by: openshift-gitops
+        app.kubernetes.io/part-of: pqc-readiness-lab
+      annotations:
+        openshift.io/display-name: "PQC Readiness Lab"
+        openshift.io/description: "Post-Quantum Cryptography Readiness Lab"
+
     syncOptions:
+      - CreateNamespace=true
       - ApplyOutOfSyncOnly=true
