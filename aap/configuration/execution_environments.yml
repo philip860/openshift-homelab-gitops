@@ -4,5 +4,5 @@ controller_execution_environments:
     description: AAP Configuration as Code Execution Environment
     image: "{{ lookup('env', 'AAP_CAC_IMAGE') }}"
     organization: PQC Readiness Lab
-    pull: missing
+    pull: always
     state: present

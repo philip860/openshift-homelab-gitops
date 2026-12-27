@@ -1,10 +1,15 @@
+---
 controller_workflows:
-- name: PQC - System Onboarding
-  organization: PQC Readiness Lab
-  inventory: PQC Lab Systems
-  simplified_workflow_nodes:
-  - identifier: onboard
-    unified_job_template: PQC - Onboard RHEL Systems
-    success_nodes: [assess]
-  - identifier: assess
-    unified_job_template: PQC - Discover Readiness
+  - name: PQC - System Onboarding
+    description: Onboard RHEL systems and discover PQC readiness
+    organization: PQC Readiness Lab
+    inventory: PQC Lab Systems
+    state: present
+    simplified_workflow_nodes:
+      - identifier: onboard
+        unified_job_template: PQC - Onboard RHEL Systems
+        success_nodes:
+          - assess
+
+      - identifier: assess
+        unified_job_template: PQC - Discover Readiness
