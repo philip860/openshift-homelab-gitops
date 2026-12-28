@@ -1,11 +1,14 @@
 
+---
 apiVersion: kubevirt.io/v1
 kind: VirtualMachine
 metadata:
   name: pqc-rhel-07
   namespace: pqc-readiness-lab
+
   annotations:
     argocd.argoproj.io/sync-wave: "0"
+
   labels:
     lab: pqc
     app.kubernetes.io/name: pqc-rhel-07
@@ -18,15 +21,24 @@ spec:
   dataVolumeTemplates:
     - metadata:
         name: pqc-rhel-07-root
+
       spec:
         sourceRef:
           kind: DataSource
           name: rhel7
           namespace: openshift-virtualization-os-images
+
         storage:
+          storageClassName: lvms-vg1
+
+          accessModes:
+            - ReadWriteOnce
+
+          volumeMode: Block
+
           resources:
             requests:
-              storage: 40Gi
+              storage: 60Gi
 
   template:
     metadata:
@@ -37,7 +49,10 @@ spec:
         os: rhel7
 
     spec:
+      architecture: amd64
+
       hostname: pqc-rhel-07
+      subdomain: idm.duncan-networks.com
 
       nodeSelector:
         duncan-networks.com/home-lan: "true"
@@ -45,10 +60,19 @@ spec:
       domain:
         cpu:
           cores: 2
+          sockets: 1
+          threads: 1
+
+        memory:
+          guest: 4Gi
 
         resources:
           requests:
-            memory: 2Gi
+            memory: 4Gi
+
+        firmware:
+          bootloader:
+            bios: {}
 
         devices:
           disks:
@@ -67,6 +91,8 @@ spec:
               model: virtio
               macAddress: "02:00:00:20:01:07"
 
+          rng: {}
+
       networks:
         - name: lan
           multus:
@@ -83,19 +109,17 @@ spec:
               name: pqc-cloudinit-ssh
 
             networkData: |
-              version: 2
-              ethernets:
-                lan:
-                  match:
-                    macaddress: "02:00:00:20:01:07"
-                  dhcp4: false
-                  addresses:
-                    - 10.0.0.220/24
-                  routes:
-                    - to: 0.0.0.0/0
-                      via: 10.0.0.1
-                  nameservers:
-                    addresses:
-                      - 10.0.0.113
-                    search:
-                      - idm.duncan-networks.com
+              version: 1
+              config:
+                - type: physical
+                  name: eth0
+                  mac_address: "02:00:00:20:01:07"
+                  subnets:
+                    - type: static
+                      address: 10.0.0.220
+                      netmask: 255.255.255.0
+                      gateway: 10.0.0.1
+                      dns_nameservers:
+                        - 10.0.0.113
+                      dns_search:
+                        - idm.duncan-networks.com
