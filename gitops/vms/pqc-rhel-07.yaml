@@ -52,7 +52,6 @@ spec:
       architecture: amd64
 
       hostname: pqc-rhel-07
-      subdomain: idm.duncan-networks.com
 
       nodeSelector:
         duncan-networks.com/home-lan: "true"
