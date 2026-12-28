@@ -101,6 +101,7 @@ pqc_ssh_user: "{{ ansible_user | default('cloud-user') }}"
 # Number of systems expected in a complete PQC assessment.
 #
 # Current inventory:
+#   pqc-rhel-07
 #   pqc-rhel-08
 #   pqc-rhel-09
 #   pqc-rhel-10
@@ -108,7 +109,7 @@ pqc_ssh_user: "{{ ansible_user | default('cloud-user') }}"
 # This setting controls assessment completeness and does not
 # restrict the number of systems selected for onboarding.
 
-pqc_expected_host_count: 3
+pqc_expected_host_count: 4
 
 
 # ============================================================

@@ -1,8 +1,10 @@
+
 ---
 controller_groups:
   - name: pqc
     inventory: PQC Lab Systems
     hosts:
+      - pqc-rhel-07.idm.duncan-networks.com
       - pqc-rhel-08.idm.duncan-networks.com
       - pqc-rhel-09.idm.duncan-networks.com
       - pqc-rhel-10.idm.duncan-networks.com
