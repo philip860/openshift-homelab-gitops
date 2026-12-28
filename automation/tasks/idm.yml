@@ -1,24 +1,62 @@
 
 ---
-- name: Install IdM client
-  ansible.builtin.package:
+# ============================================================
+# Validate target operating system
+# ============================================================
+
+- name: Validate operating system for IdM enrollment
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == 'RedHat'
+      - ansible_facts.distribution_major_version | int in [7, 8, 9, 10]
+    fail_msg: >-
+      IdM enrollment requires a supported RHEL
+      operating system for this lab.
+
+
+# ============================================================
+# Install Red Hat Identity Management client
+# ============================================================
+
+- name: Install IdM client on RHEL 7
+  ansible.builtin.yum:
     name: ipa-client
     state: present
+  when: ansible_facts.distribution_major_version | int == 7
+
+- name: Install IdM client on RHEL 8 and later
+  ansible.builtin.dnf:
+    name: ipa-client
+    state: present
+  when: ansible_facts.distribution_major_version | int >= 8
+
+
+# ============================================================
+# Detect existing IdM enrollment
+# ============================================================
 
 - name: Detect previous enrollment
   ansible.builtin.stat:
     path: /etc/ipa/default.conf
   register: enrolled
 
+
+# ============================================================
+# Enroll system into Red Hat Identity Management
+# ============================================================
+
 - name: Join the IdM domain
   when: not enrolled.stat.exists
+
   block:
+
     - name: Require injected IdM credentials
       ansible.builtin.assert:
         that:
           - lookup('env', 'IPA_USERNAME') | length > 0
           - lookup('env', 'IPA_PASSWORD') | length > 0
-        fail_msg: IdM enrollment credentials are required
+        fail_msg: >-
+          IdM enrollment credentials are required.
       no_log: true
 
     - name: Enroll host using IdM service account
@@ -34,6 +72,11 @@
           - "--principal={{ lookup('env', 'IPA_USERNAME') }}"
           - "--password={{ lookup('env', 'IPA_PASSWORD') }}"
       no_log: true
+
+
+# ============================================================
+# Validate Red Hat Identity Management enrollment
+# ============================================================
 
 - name: Verify SSSD service
   ansible.builtin.command:
@@ -57,6 +100,20 @@
       - "{{ idm_user }}"
   changed_when: false
 
+
+# ============================================================
+# Report successful IdM enrollment
+# ============================================================
+
 - name: Report successful IdM enrollment
   ansible.builtin.debug:
-    msg: "{{ inventory_hostname }} is configured for IdM and passed local validation."
+    msg:
+      - "Host: {{ inventory_hostname }}"
+      - "RHEL release: {{ ansible_facts.distribution_version }}"
+      - "IdM server: {{ idm_server }}"
+      - "IdM domain: {{ idm_domain }}"
+      - "Kerberos realm: {{ idm_domain | upper }}"
+      - "SSSD: ACTIVE"
+      - "Host principal: VALID"
+      - "Domain user resolution: SUCCESS"
+      - "IdM enrollment: SUCCESS"

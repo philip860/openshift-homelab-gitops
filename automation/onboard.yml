@@ -1,3 +1,4 @@
+
 ---
 - name: Onboard PQC guests
   hosts: pqc
@@ -10,6 +11,11 @@
     - settings.yml
 
   tasks:
+
+    # ========================================================
+    # Validate onboarding targets
+    # ========================================================
+
     - name: Validate onboarding target systems
       ansible.builtin.assert:
         that:
@@ -37,13 +43,19 @@
           - ansible_facts.distribution == 'RedHat'
           - expected_major is defined
           - ansible_facts.distribution_major_version | int == expected_major | int
-          - ansible_facts.fqdn == inventory_hostname
+          - ansible_facts.distribution_major_version | int in [7, 8, 9, 10]
           - ansible_host in ansible_facts.all_ipv4_addresses
+          - ansible_facts.hostname == inventory_hostname.split('.')[0]
         fail_msg: >-
           Target system identity validation failed for
           {{ inventory_hostname }}.
         success_msg: >-
           Target identity validated for {{ inventory_hostname }}.
+
+
+    # ========================================================
+    # Display onboarding configuration
+    # ========================================================
 
     - name: Display system onboarding information
       ansible.builtin.debug:
@@ -55,6 +67,11 @@
           major_version: "{{ ansible_facts.distribution_major_version }}"
           satellite_enabled: "{{ onboard_satellite | default(false) | bool }}"
           idm_enabled: "{{ onboard_idm | default(false) | bool }}"
+
+
+    # ========================================================
+    # Validate enterprise integration settings
+    # ========================================================
 
     - name: Validate Satellite configuration
       ansible.builtin.assert:
@@ -85,6 +102,11 @@
           IdM onboarding is enabled, but the required
           IdM configuration is missing or invalid.
       when: onboard_idm | default(false) | bool
+
+
+    # ========================================================
+    # Validate DNS configuration
+    # ========================================================
 
     - name: Validate system forward and reverse DNS
       ansible.builtin.shell: |
@@ -119,7 +141,77 @@
       changed_when: false
       when: onboard_idm | default(false) | bool
 
-    - name: Verify system time synchronization
+
+    # ========================================================
+    # Configure and validate system hostname
+    # ========================================================
+
+    - name: Detect existing IdM enrollment
+      ansible.builtin.stat:
+        path: /etc/ipa/default.conf
+      register: existing_idm_enrollment
+
+    - name: Protect hostname of previously enrolled systems
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.fqdn == inventory_hostname
+        fail_msg: >-
+          The system is already enrolled in IdM but its
+          FQDN does not match the inventory hostname.
+          Manual identity review is required.
+      when: existing_idm_enrollment.stat.exists
+
+    - name: Configure fully qualified system hostname
+      ansible.builtin.hostname:
+        name: "{{ inventory_hostname }}"
+        use: systemd
+      when: not existing_idm_enrollment.stat.exists
+
+    - name: Preserve configured hostname across cloud-init boots
+      ansible.builtin.copy:
+        dest: /etc/cloud/cloud.cfg.d/99-pqc-hostname.cfg
+        content: |
+          preserve_hostname: true
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Refresh system facts after hostname configuration
+      ansible.builtin.setup:
+
+    - name: Validate fully qualified hostname
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.fqdn == inventory_hostname
+        fail_msg: >-
+          The system FQDN does not match the expected
+          inventory hostname {{ inventory_hostname }}.
+
+
+    # ========================================================
+    # Validate system time synchronization
+    # ========================================================
+
+    - name: Verify system time synchronization on RHEL 7
+      ansible.builtin.command:
+        argv:
+          - timedatectl
+          - status
+      environment:
+        LC_ALL: C
+      register: time_sync_rhel7
+      changed_when: false
+      until:
+        - time_sync_rhel7.rc == 0
+        - >-
+          time_sync_rhel7.stdout is search(
+            'NTP synchronized:[ \t]+yes'
+          )
+      retries: 12
+      delay: 10
+      when: ansible_facts.distribution_major_version | int == 7
+
+    - name: Verify system time synchronization on RHEL 8 and later
       ansible.builtin.command:
         argv:
           - timedatectl
@@ -134,15 +226,29 @@
         - time_sync.stdout | trim == 'yes'
       retries: 12
       delay: 10
+      when: ansible_facts.distribution_major_version | int >= 8
+
+
+    # ========================================================
+    # Collect initial cryptographic package evidence
+    # ========================================================
+
+    - name: Determine cryptographic packages for target RHEL version
+      ansible.builtin.set_fact:
+        pqc_evidence_packages: >-
+          {{
+            ['openssh-server', 'openssl']
+            +
+            (
+              ['crypto-policies']
+              if ansible_facts.distribution_major_version | int >= 8
+              else []
+            )
+          }}
 
     - name: Save initial package evidence in job output
       ansible.builtin.command:
-        argv:
-          - rpm
-          - -q
-          - openssh-server
-          - openssl
-          - crypto-policies
+        argv: "{{ ['rpm', '-q'] + pqc_evidence_packages }}"
       register: initial
       changed_when: false
       failed_when: initial.rc > 1
@@ -151,15 +257,39 @@
       ansible.builtin.debug:
         var: initial.stdout_lines
 
+    - name: Report legacy cryptographic policy framework
+      ansible.builtin.debug:
+        msg: >-
+          RHEL 7 does not provide the system-wide
+          crypto-policies framework used by RHEL 8 and later.
+          This system requires separate PQC readiness and
+          operating system modernization assessment.
+      when: ansible_facts.distribution_major_version | int == 7
+
+
+    # ========================================================
+    # Register system with Red Hat Satellite
+    # ========================================================
+
     - name: Register system with Red Hat Satellite
       ansible.builtin.include_tasks:
         file: tasks/satellite.yml
       when: onboard_satellite | default(false) | bool
 
+
+    # ========================================================
+    # Enroll system into Red Hat Identity Management
+    # ========================================================
+
     - name: Enroll system into Red Hat Identity Management
       ansible.builtin.include_tasks:
         file: tasks/idm.yml
       when: onboard_idm | default(false) | bool
+
+
+    # ========================================================
+    # Record successful onboarding
+    # ========================================================
 
     - name: Record successful system onboarding
       ansible.builtin.set_fact:
