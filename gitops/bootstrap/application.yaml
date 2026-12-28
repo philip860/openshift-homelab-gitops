@@ -72,13 +72,58 @@ spec:
     server: https://kubernetes.default.svc
 
   syncPolicy:
+
+    # ========================================================
+    # Automated GitOps reconciliation
+    # ========================================================
+    #
+    # Automatically synchronize changes committed to Git.
+    # Correct configuration drift introduced directly
+    # through the OpenShift console or CLI.
+    #
+    # Automatic pruning remains disabled to protect against
+    # unintended deletion of virtual machines and storage
+    # when resources are removed from Git.
+
+    automated:
+      enabled: true
+      prune: false
+      selfHeal: true
+      allowEmpty: false
+
+
+    # ========================================================
+    # Synchronization retry configuration
+    # ========================================================
+    #
+    # Retry failed synchronization operations using
+    # exponential backoff.
+
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
+
+
+    # ========================================================
+    # Managed namespace configuration
+    # ========================================================
+
     managedNamespaceMetadata:
       labels:
         argocd.argoproj.io/managed-by: openshift-gitops
         app.kubernetes.io/part-of: pqc-readiness-lab
+
       annotations:
         openshift.io/display-name: "PQC Readiness Lab"
         openshift.io/description: "Post-Quantum Cryptography Readiness Lab"
+
+
+    # ========================================================
+    # Synchronization options
+    # ========================================================
 
     syncOptions:
       - CreateNamespace=true
