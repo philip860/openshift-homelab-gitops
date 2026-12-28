@@ -21,8 +21,9 @@
           - pqc_reports is defined
           - missing_hosts is defined
           - pqc_expected_host_count is defined
+          - pqc_remediation_supported_major_versions is defined
         fail_msg: >
-          Required PQC discovery artifacts are missing.
+          Required PQC discovery artifacts or settings are missing.
           Run this playbook after PQC - Discover Readiness.
 
     - name: Validate discovery artifact types
@@ -54,14 +55,20 @@
           - item is mapping
           - item.host is defined
           - item.os is defined
+          - item.major_version is defined
+          - item.major_version | int in [7, 8, 9, 10]
           - item.policy is defined
           - item.fips is defined
           - item.guest_client_support is defined
           - item.server_offers_target is defined
+          - item.ee_client_support is defined
+          - item.ssh_probe_success is defined
+          - item.ssh_probe_success is boolean
           - item.negotiated is defined
           - item.ssh_baseline is defined
           - item.ssh_baseline in ['PASS', 'REVIEW', 'UNKNOWN']
-        fail_msg: Invalid PQC discovery report.
+        fail_msg: >
+          Invalid PQC discovery report.
       loop: "{{ pqc_reports }}"
 
     - name: Verify discovery reports contain unique hosts
@@ -70,7 +77,19 @@
           - >
             (pqc_reports | map(attribute='host') | unique | list | length)
             == (pqc_reports | length)
-        fail_msg: Duplicate hosts detected in discovery reports.
+        fail_msg: >
+          Duplicate hosts detected in discovery reports.
+
+    - name: Verify reports match the expected inventory
+      ansible.builtin.assert:
+        that:
+          - groups['pqc'] is defined
+          - >
+            (pqc_reports | map(attribute='host') | list | sort)
+            == (groups['pqc'] | sort)
+        fail_msg: >
+          Discovery reports do not match the PQC inventory.
+          Remediation must not proceed.
 
 
     # ========================================================
@@ -83,10 +102,23 @@
         pqc_remediation_candidates: []
         pqc_manual_review_hosts: []
         pqc_upgrade_review_hosts: []
+        pqc_legacy_hosts: []
 
 
     # ========================================================
-    # Classify assessed systems
+    # Identify legacy operating systems
+    # ========================================================
+
+    - name: Identify legacy RHEL systems
+      ansible.builtin.set_fact:
+        pqc_legacy_hosts: >-
+          {{ pqc_legacy_hosts + [item.host] }}
+      loop: "{{ pqc_reports }}"
+      when: item.major_version | int in [7, 8]
+
+
+    # ========================================================
+    # Identify systems satisfying the SSH PQC baseline
     # ========================================================
 
     - name: Identify systems satisfying the SSH PQC baseline
@@ -97,7 +129,14 @@
       when:
         - item.ssh_baseline == 'PASS'
         - item.server_offers_target == true
+        - item.ee_client_support == true
+        - item.ssh_probe_success == true
         - item.negotiated == target_kex
+
+
+    # ========================================================
+    # Identify potential automated remediation candidates
+    # ========================================================
 
     - name: Identify potential PQC remediation candidates
       ansible.builtin.set_fact:
@@ -105,8 +144,13 @@
           {{ pqc_remediation_candidates + [item.host] }}
       loop: "{{ pqc_reports }}"
       when:
+        - >
+          item.major_version | int
+          in pqc_remediation_supported_major_versions
         - item.ssh_baseline == 'REVIEW'
         - item.guest_client_support == true
+        - item.ee_client_support == true
+        - item.ssh_probe_success == true
         - item.fips | string == '0'
         - item.policy == 'DEFAULT'
         - item.server_offers_target == false
@@ -115,15 +159,39 @@
         - item.negotiated != target_kex
         - item.negotiated | upper not in ['UNKNOWN', 'NONE', 'N/A']
 
-    - name: Identify systems requiring package or OS upgrade review
+
+    # ========================================================
+    # Identify systems requiring OS modernization
+    # ========================================================
+
+    - name: Identify legacy systems requiring upgrade review
       ansible.builtin.set_fact:
         pqc_upgrade_review_hosts: >-
           {{ pqc_upgrade_review_hosts + [item.host] }}
       loop: "{{ pqc_reports }}"
       when:
+        - item.major_version | int in [7, 8]
+        - item.host not in pqc_compliant_hosts
+
+    - name: Identify modern systems requiring package or OS upgrade review
+      ansible.builtin.set_fact:
+        pqc_upgrade_review_hosts: >-
+          {{ pqc_upgrade_review_hosts + [item.host] }}
+      loop: "{{ pqc_reports }}"
+      when:
+        - item.major_version | int in [9, 10]
         - item.ssh_baseline == 'REVIEW'
         - item.guest_client_support == false
+        - item.server_offers_target == false
         - item.fips | string == '0'
+        - item.host not in pqc_compliant_hosts
+        - item.host not in pqc_remediation_candidates
+        - item.host not in pqc_upgrade_review_hosts
+
+
+    # ========================================================
+    # Identify systems requiring manual investigation
+    # ========================================================
 
     - name: Identify systems requiring manual investigation
       ansible.builtin.set_fact:
@@ -134,6 +202,49 @@
         - item.host not in pqc_compliant_hosts
         - item.host not in pqc_remediation_candidates
         - item.host not in pqc_upgrade_review_hosts
+
+
+    # ========================================================
+    # Validate classification results
+    # ========================================================
+
+    - name: Build consolidated classification list
+      ansible.builtin.set_fact:
+        pqc_classified_hosts: >-
+          {{
+            pqc_compliant_hosts
+            + pqc_remediation_candidates
+            + pqc_upgrade_review_hosts
+            + pqc_manual_review_hosts
+          }}
+
+    - name: Verify every assessed host has one classification
+      ansible.builtin.assert:
+        that:
+          - >
+            pqc_classified_hosts | length
+            == pqc_reports | length
+          - >
+            pqc_classified_hosts | unique | list | length
+            == pqc_reports | length
+          - >
+            (pqc_classified_hosts | sort)
+            ==
+            (pqc_reports | map(attribute='host') | list | sort)
+        fail_msg: >
+          PQC classification is incomplete or contains
+          overlapping host classifications.
+
+    - name: Verify legacy systems are excluded from remediation
+      ansible.builtin.assert:
+        that:
+          - >
+            pqc_remediation_candidates
+            | intersect(pqc_legacy_hosts)
+            | length == 0
+        fail_msg: >
+          A legacy RHEL system was incorrectly selected
+          for automated PQC remediation.
 
 
     # ========================================================
@@ -168,6 +279,9 @@
                 | length
               ),
 
+              'legacy_hosts':
+                pqc_legacy_hosts | length,
+
               'remediation_candidates':
                 pqc_remediation_candidates | length,
 
@@ -181,6 +295,9 @@
 
               'remediation_required':
                 (pqc_remediation_candidates | length > 0),
+
+              'upgrade_review_required':
+                (pqc_upgrade_review_hosts | length > 0),
 
               'manual_review_required': (
                 (pqc_manual_review_hosts | length > 0) or
@@ -216,6 +333,7 @@
         - passed_hosts
         - review_hosts
         - unknown_hosts
+        - legacy_hosts
         - remediation_candidates
         - upgrade_review_hosts
         - manual_review_hosts
@@ -227,6 +345,7 @@
       loop:
         - assessment_complete
         - remediation_required
+        - upgrade_review_required
         - manual_review_required
         - remediation_authorized
         - baseline_satisfied
@@ -242,13 +361,21 @@
           {{
             {
               'pqc_evaluation': pqc_evaluation,
-              'pqc_compliant_hosts': pqc_compliant_hosts,
+
+              'pqc_compliant_hosts':
+                pqc_compliant_hosts,
+
               'pqc_remediation_candidates':
                 pqc_remediation_candidates,
+
               'pqc_manual_review_hosts':
                 pqc_manual_review_hosts,
+
               'pqc_upgrade_review_hosts':
-                pqc_upgrade_review_hosts
+                pqc_upgrade_review_hosts,
+
+              'pqc_legacy_hosts':
+                pqc_legacy_hosts
             }
             | to_json
             | from_json
@@ -273,6 +400,10 @@
       ansible.builtin.debug:
         var: pqc_compliant_hosts
 
+    - name: Display legacy RHEL systems
+      ansible.builtin.debug:
+        var: pqc_legacy_hosts
+
     - name: Display systems requiring upgrade review
       ansible.builtin.debug:
         var: pqc_upgrade_review_hosts
@@ -287,6 +418,7 @@
           - "PQC readiness evaluation: COMPLETE"
           - "Hosts assessed: {{ pqc_reports | length }}"
           - "Hosts satisfying baseline: {{ pqc_compliant_hosts | length }}"
+          - "Legacy systems: {{ pqc_legacy_hosts | length }}"
           - "Remediation candidates: {{ pqc_remediation_candidates | length }}"
           - "Upgrade review: {{ pqc_upgrade_review_hosts | length }}"
           - "Manual review: {{ pqc_manual_review_hosts | length }}"

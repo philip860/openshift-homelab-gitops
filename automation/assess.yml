@@ -1,20 +1,172 @@
+
+---
 - name: Assess the SSH hybrid key exchange baseline
   hosts: pqc
+  gather_facts: true
   become: true
-  vars_files: [settings.yml]
+
+  vars_files:
+    - settings.yml
+
   tasks:
-    - name: Collect host evidence
-      ansible.builtin.command: "{{ item }}"
-      loop:
-        - update-crypto-policies --show
-        - cat /proc/sys/crypto/fips_enabled
-        - openssl version
-        - ssh -Q kex
-        - /usr/sbin/sshd -T
-      register: evidence
+
+    # ========================================================
+    # Validate target operating system
+    # ========================================================
+
+    - name: Validate target RHEL operating system
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution == 'RedHat'
+          - ansible_facts.distribution_major_version | int in [7, 8, 9, 10]
+        fail_msg: >-
+          Unsupported operating system detected on
+          {{ inventory_hostname }}.
+
+    - name: Determine target operating system version
+      ansible.builtin.set_fact:
+        pqc_os_major: "{{ ansible_facts.distribution_major_version | int }}"
+        pqc_os_release: "{{ ansible_facts.distribution_version }}"
+
+    - name: Display target assessment information
+      ansible.builtin.debug:
+        msg:
+          - "Host: {{ inventory_hostname }}"
+          - "Operating system: RHEL {{ pqc_os_release }}"
+          - "Baseline: {{ pqc_baseline }}"
+          - "Target algorithm: {{ target_kex }}"
+
+
+    # ========================================================
+    # Discover system-wide cryptographic policy
+    # ========================================================
+
+    - name: Collect cryptographic policy on RHEL 8 and later
+      ansible.builtin.command:
+        cmd: update-crypto-policies --show
+      register: crypto_policy
       changed_when: false
       failed_when: false
-    - name: Observe a fresh default connection from the execution environment
+      when: pqc_os_major | int >= 8
+
+    - name: Determine effective cryptographic policy evidence
+      ansible.builtin.set_fact:
+        pqc_crypto_policy: >-
+          {{
+            'NOT_SUPPORTED'
+            if pqc_os_major | int == 7
+            else (
+              crypto_policy.stdout | trim
+              if crypto_policy.rc | default(1) == 0
+              else 'unknown'
+            )
+          }}
+
+    - name: Report legacy cryptographic policy framework
+      ansible.builtin.debug:
+        msg: >-
+          RHEL 7 does not provide the system-wide
+          cryptographic policy framework available
+          on RHEL 8 and later.
+      when: pqc_os_major | int == 7
+
+
+    # ========================================================
+    # Discover FIPS configuration
+    # ========================================================
+
+    - name: Collect FIPS configuration
+      ansible.builtin.command:
+        cmd: cat /proc/sys/crypto/fips_enabled
+      register: fips_status
+      changed_when: false
+      failed_when: false
+
+
+    # ========================================================
+    # Discover installed cryptographic software
+    # ========================================================
+
+    - name: Collect OpenSSL version
+      ansible.builtin.command:
+        cmd: openssl version
+      register: openssl_version
+      changed_when: false
+      failed_when: false
+
+    - name: Collect OpenSSH package versions
+      ansible.builtin.command:
+        argv:
+          - rpm
+          - -q
+          - openssh
+          - openssh-server
+          - openssh-clients
+      register: openssh_packages
+      changed_when: false
+      failed_when: false
+
+
+    # ========================================================
+    # Discover SSH cryptographic capabilities
+    # ========================================================
+
+    - name: Collect supported SSH client key exchange algorithms
+      ansible.builtin.command:
+        cmd: ssh -Q kex
+      register: ssh_client_kex
+      changed_when: false
+      failed_when: false
+
+    - name: Collect effective SSH server configuration
+      ansible.builtin.command:
+        cmd: /usr/sbin/sshd -T
+      register: ssh_server_config
+      changed_when: false
+      failed_when: false
+
+    - name: Verify SSH server service status
+      ansible.builtin.command:
+        cmd: systemctl is-active sshd
+      register: ssh_service
+      changed_when: false
+      failed_when: false
+
+    - name: Extract effective SSH server key exchange algorithms
+      ansible.builtin.set_fact:
+        server_kex: >-
+          {{
+            (
+              ssh_server_config.stdout_lines
+              | select('match', '^kexalgorithms ')
+              | first
+              | default('')
+              | regex_replace('^kexalgorithms ', '')
+            )
+            if ssh_server_config.rc | default(1) == 0
+            else ''
+          }}
+
+
+    # ========================================================
+    # Validate execution environment capabilities
+    # ========================================================
+
+    - name: Discover execution environment SSH capabilities
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command:
+        cmd: ssh -Q kex
+      register: ee_ssh_kex
+      changed_when: false
+      failed_when: false
+
+
+    # ========================================================
+    # Observe actual negotiated SSH key exchange
+    # ========================================================
+
+    - name: Observe a fresh default SSH connection
       delegate_to: localhost
       become: false
       ansible.builtin.command:
@@ -26,35 +178,176 @@
           - -o
           - StrictHostKeyChecking=yes
           - -o
-          - ConnectTimeout=10
+          - "ConnectTimeout={{ pqc_ssh_connect_timeout }}"
           - -S
           - none
-          - "cloud-user@{{ ansible_host }}"
+          - "{{ pqc_ssh_user }}@{{ ansible_host }}"
           - "true"
       register: probe
       changed_when: false
       failed_when: false
-    - name: Extract evidence
+
+    - name: Extract observed SSH key exchange algorithm
       ansible.builtin.set_fact:
-        server_kex: "{{ evidence.results[4].stdout_lines | select('match', '^kexalgorithms ') | first | default('') | regex_replace('^kexalgorithms ', '') }}"
-        observed: "{{ probe.stderr | regex_findall('kex: algorithm: ([a-zA-Z0-9@._+-]+)') | first | default('unknown') }}"
-    - name: Build report
+        observed: >-
+          {{
+            probe.stderr | default('')
+            | regex_findall(
+                'kex: algorithm: ([a-zA-Z0-9@._+-]+)'
+              )
+            | first
+            | default('unknown')
+          }}
+
+
+    # ========================================================
+    # Evaluate collected cryptographic capabilities
+    # ========================================================
+
+    - name: Determine cryptographic capability evidence
+      ansible.builtin.set_fact:
+        pqc_guest_client_support: >-
+          {{
+            target_kex in ssh_client_kex.stdout_lines
+            if ssh_client_kex.rc | default(1) == 0
+            else 'unknown'
+          }}
+
+        pqc_server_offers_target: >-
+          {{
+            target_kex in server_kex.split(',')
+            if server_kex | length > 0
+            else 'unknown'
+          }}
+
+        pqc_ee_client_support: >-
+          {{
+            target_kex in ee_ssh_kex.stdout_lines
+            if ee_ssh_kex.rc | default(1) == 0
+            else 'unknown'
+          }}
+
+    - name: Determine SSH baseline status
+      ansible.builtin.set_fact:
+        pqc_ssh_baseline_status: >-
+          {{
+            'UNKNOWN'
+            if (
+              probe.rc | default(1) != 0
+              or observed == 'unknown'
+              or not server_kex
+              or pqc_ee_client_support != true
+              or ssh_service.rc | default(1) != 0
+            )
+            else (
+              'PASS'
+              if (
+                observed == target_kex
+                and pqc_server_offers_target == true
+              )
+              else 'REVIEW'
+            )
+          }}
+
+
+    # ========================================================
+    # Build individual host assessment report
+    # ========================================================
+
+    - name: Build PQC discovery report
       ansible.builtin.set_fact:
         report:
           host: "{{ inventory_hostname }}"
-          os: "{{ ansible_facts.distribution_version }}"
-          policy: "{{ evidence.results[0].stdout | default('unknown', true) }}"
-          fips: "{{ evidence.results[1].stdout | default('unknown', true) }}"
-          openssl: "{{ evidence.results[2].stdout | default('unknown', true) }}"
-          guest_client_support: "{{ target_kex in evidence.results[3].stdout_lines if evidence.results[3].rc == 0 else 'unknown' }}"
-          server_offers_target: "{{ target_kex in server_kex.split(',') if server_kex else 'unknown' }}"
+          os: "{{ pqc_os_release }}"
+          major_version: "{{ pqc_os_major | int }}"
+
+          policy: "{{ pqc_crypto_policy }}"
+
+          fips: >-
+            {{
+              fips_status.stdout | trim
+              if fips_status.rc | default(1) == 0
+              else 'unknown'
+            }}
+
+          openssl: >-
+            {{
+              openssl_version.stdout | trim
+              if openssl_version.rc | default(1) == 0
+              else 'unknown'
+            }}
+
+          openssh_packages: >-
+            {{ openssh_packages.stdout_lines | default([]) }}
+
+          sshd_status: >-
+            {{ ssh_service.stdout | default('unknown', true) }}
+
+          guest_client_support: "{{ pqc_guest_client_support }}"
+
+          server_offers_target: "{{ pqc_server_offers_target }}"
+
+          ee_client_support: "{{ pqc_ee_client_support }}"
+
           negotiated: "{{ observed }}"
-          ssh_baseline: "{{ 'UNKNOWN' if probe.rc | default(1) != 0 or observed == 'unknown' or not server_kex else ('PASS' if observed == target_kex and target_kex in server_kex.split(',') else 'REVIEW') }}"
-    - ansible.builtin.debug:
+
+          ssh_probe_success: "{{ probe.rc | default(1) == 0 }}"
+
+          ssh_baseline: "{{ pqc_ssh_baseline_status }}"
+
+    - name: Display individual PQC discovery report
+      ansible.builtin.debug:
         var: report
-    - name: Publish AAP workflow artifact
+
+
+# ============================================================
+# Aggregate discovery results for AAP
+# ============================================================
+
+- name: Publish consolidated PQC discovery artifacts
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+
+  vars_files:
+    - settings.yml
+
+  tasks:
+
+    - name: Initialize discovery results
+      ansible.builtin.set_fact:
+        pqc_discovery_reports: []
+        pqc_missing_hosts: []
+
+    - name: Collect completed host reports
+      ansible.builtin.set_fact:
+        pqc_discovery_reports: >-
+          {{
+            pqc_discovery_reports
+            + [hostvars[item].report]
+          }}
+      loop: "{{ groups['pqc'] | default([]) }}"
+      when: hostvars[item].report is defined
+
+    - name: Identify systems missing discovery reports
+      ansible.builtin.set_fact:
+        pqc_missing_hosts: >-
+          {{ pqc_missing_hosts + [item] }}
+      loop: "{{ groups['pqc'] | default([]) }}"
+      when: hostvars[item].report is not defined
+
+    - name: Display discovery summary
+      ansible.builtin.debug:
+        msg:
+          - "Expected hosts: {{ pqc_expected_host_count }}"
+          - "Assessed hosts: {{ pqc_discovery_reports | length }}"
+          - "Missing hosts: {{ pqc_missing_hosts }}"
+
+    - name: Publish AAP workflow artifacts
       ansible.builtin.set_stats:
         data:
-          pqc_reports: "{{ ansible_play_hosts | map('extract', hostvars, 'report') | list }}"
-          missing_hosts: "{{ ansible_play_hosts_all | difference(ansible_play_hosts) }}"
-      run_once: true
+          pqc_reports: "{{ pqc_discovery_reports }}"
+          missing_hosts: "{{ pqc_missing_hosts }}"
+        per_host: false
+        aggregate: false
